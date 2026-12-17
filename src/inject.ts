@@ -7,9 +7,8 @@ import { getTopLevelSiteId } from './site';
 import { installWebGLProtection } from './webgl';
 
 import type { Settings } from './settings';
-import { installWebRTC } from './webrtc-guard';
 
-export function install(G: Window & typeof globalThis, features: Settings, sessionKey: Uint8Array): void {
+export function install(G: Window & typeof globalThis, features: Settings, sessionKey: Uint8Array) {
   const siteId = getTopLevelSiteId();
   const platform = detectPlatform();
   const keys = deriveSiteKeys(sessionKey, siteId);
@@ -29,7 +28,6 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     try {
       if (realm[REALM_MARK] === siteId) return;
     } catch (e) {}
-    if (realm !== G && features.webrtc) installWebRTC(realm);
     const diag = features.diag ? createDiagState(siteId) : null;
     const base = { siteId, platform, realm, diag };
     if (features.canvas) {
@@ -69,6 +67,11 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     } catch (e) {}
   }
 
+  installRealm(G);
+  return installRealm;
+}
+
+export function watchFrames(G: Window & typeof globalThis, onFrame: (realm: Window) => void) {
   // Patch same-origin frames at the moment the page obtains their Window. A
   // sandboxed about:blank frame can be drawn by its parent before Chrome runs
   // content scripts inside it; patching contentWindow/contentDocument closes
@@ -85,15 +88,13 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
           const value = desc.get.call(this);
           try {
             const win = windowOf(value);
-            if (win) installRealm(win);
+            if (win) onFrame(win);
           } catch (e) {}
           return value;
         }
       });
     } catch (e) {}
   }
-
-  installRealm(G);
 
   try {
     const proto = G.HTMLIFrameElement && G.HTMLIFrameElement.prototype;

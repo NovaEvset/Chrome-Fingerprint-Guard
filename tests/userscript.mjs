@@ -123,8 +123,23 @@ try {
   assert.equal(await page.locator('#audio').isChecked(), false);
   await other.waitForFunction(() => RTCPeerConnection !== before[4], null, { timeout: 5000 });
   assert.equal(await other.evaluate(rtc), 'NotAllowedError');
+  const frameRTC = () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    try {
+      new frame.contentWindow.RTCPeerConnection().close();
+      return 'allowed';
+    } catch (err) { return err.name; }
+    finally { frame.remove(); }
+  };
+  assert.equal(await other.evaluate(frameRTC), 'NotAllowedError');
   await apply();
   assert.deepEqual(await changes(), [true, true, false, true, true]);
+  await open();
+  for (const key of ['canvas', 'fonts', 'webgl']) await page.locator('#' + key).uncheck();
+  await apply();
+  assert.deepEqual(await changes(), [false, false, false, false, true]);
+  assert.equal(await page.evaluate(frameRTC), 'NotAllowedError');
   assert.deepEqual(errors, []);
   console.log('PASS  settings retention and live WebRTC enable across tabs');
 } finally {

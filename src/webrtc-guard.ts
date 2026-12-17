@@ -1,7 +1,10 @@
+const blockedConstructors = new WeakSet<Function>();
+
 // 页面级阻断仅作用于安装后发起的新连接。
 export function installWebRTC(G: any): boolean {
   const Native = G.RTCPeerConnection || G.webkitRTCPeerConnection;
   if (typeof Native !== 'function') return false;
+  if (blockedConstructors.has(Native)) return true;
 
   const deny = () => {
     const Err = (typeof G.DOMException === 'function') ? G.DOMException : Error;
@@ -48,6 +51,7 @@ export function installWebRTC(G: any): boolean {
     Blocked = function RTCPeerConnection() { deny(); };
   }
 
+  blockedConstructors.add(Blocked);
   const desc = {
     value: Blocked,
     writable: true,

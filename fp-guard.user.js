@@ -2718,74 +2718,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
-  // src/webrtc-guard.ts
-  function installWebRTC(G) {
-    const Native = G.RTCPeerConnection || G.webkitRTCPeerConnection;
-    if (typeof Native !== "function") return false;
-    const deny = () => {
-      const Err = typeof G.DOMException === "function" ? G.DOMException : Error;
-      throw new Err("WebRTC is disabled by FP Guard", "NotAllowedError");
-    };
-    let target;
-    try {
-      target = Function.prototype.bind.call(Native, null);
-    } catch (e) {
-      target = function RTCPeerConnection() {
-      };
-    }
-    const statics = /* @__PURE__ */ Object.create(null);
-    statics.generateCertificate = deny;
-    statics.startDiagnosticLogging = deny;
-    statics.stopDiagnosticLogging = deny;
-    statics.cancelDiagnosticLogging = deny;
-    let Blocked;
-    try {
-      Blocked = new Proxy(target, {
-        construct: deny,
-        apply: deny,
-        get(t, prop, receiver) {
-          if (prop === "name") return "RTCPeerConnection";
-          const fn = statics[prop];
-          if (fn) return fn;
-          return Reflect.get(t, prop, receiver);
-        }
-      });
-      if (Blocked.prototype && Blocked.prototype.constructor === Native) {
-        Blocked = function RTCPeerConnection() {
-          deny();
-        };
-      }
-    } catch (e) {
-      Blocked = function RTCPeerConnection() {
-        deny();
-      };
-    }
-    const desc = {
-      value: Blocked,
-      writable: true,
-      enumerable: false,
-      configurable: true
-    };
-    const patch = (obj, name) => {
-      try {
-        if (obj && Object.prototype.hasOwnProperty.call(obj, name)) {
-          Object.defineProperty(obj, name, desc);
-        }
-      } catch (e) {
-      }
-    };
-    patch(G, "RTCPeerConnection");
-    patch(G, "webkitRTCPeerConnection");
-    patch(G, "mozRTCPeerConnection");
-    try {
-      if (G.Window && Object.prototype.hasOwnProperty.call(G.Window.prototype, "RTCPeerConnection")) {
-        Object.defineProperty(G.Window.prototype, "RTCPeerConnection", desc);
-      }
-    } catch (e) {
-    }
-    return (G.RTCPeerConnection || G.webkitRTCPeerConnection) === Blocked;
-  }
-
   // src/inject.ts
   function install3(G, features, sessionKey) {
     const siteId = getTopLevelSiteId();
@@ -2805,7 +2737,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         if (realm[REALM_MARK] === siteId) return;
       } catch (e) {
       }
-      if (realm !== G && features.webrtc) installWebRTC(realm);
       const diag = features.diag ? createDiagState(siteId) : null;
       const base = { siteId, platform, realm, diag };
       if (features.canvas) {
@@ -2859,6 +2790,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       } catch (e) {
       }
     }
+    installRealm(G);
+    return installRealm;
+  }
+  function watchFrames(G, onFrame) {
     function patchFrameAccess(proto, prop, windowOf) {
       if (!proto) return;
       try {
@@ -2871,7 +2806,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
             const value = desc.get.call(this);
             try {
               const win = windowOf(value);
-              if (win) installRealm(win);
+              if (win) onFrame(win);
             } catch (e) {
             }
             return value;
@@ -2880,7 +2815,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       } catch (e) {
       }
     }
-    installRealm(G);
     try {
       const proto = G.HTMLIFrameElement && G.HTMLIFrameElement.prototype;
       patchFrameAccess(proto, "contentWindow", (value) => value);
@@ -3037,21 +2971,105 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
     });
   }
 
+  // src/webrtc-guard.ts
+  var blockedConstructors = /* @__PURE__ */ new WeakSet();
+  function installWebRTC(G) {
+    const Native = G.RTCPeerConnection || G.webkitRTCPeerConnection;
+    if (typeof Native !== "function") return false;
+    if (blockedConstructors.has(Native)) return true;
+    const deny = () => {
+      const Err = typeof G.DOMException === "function" ? G.DOMException : Error;
+      throw new Err("WebRTC is disabled by FP Guard", "NotAllowedError");
+    };
+    let target;
+    try {
+      target = Function.prototype.bind.call(Native, null);
+    } catch (e) {
+      target = function RTCPeerConnection() {
+      };
+    }
+    const statics = /* @__PURE__ */ Object.create(null);
+    statics.generateCertificate = deny;
+    statics.startDiagnosticLogging = deny;
+    statics.stopDiagnosticLogging = deny;
+    statics.cancelDiagnosticLogging = deny;
+    let Blocked;
+    try {
+      Blocked = new Proxy(target, {
+        construct: deny,
+        apply: deny,
+        get(t, prop, receiver) {
+          if (prop === "name") return "RTCPeerConnection";
+          const fn = statics[prop];
+          if (fn) return fn;
+          return Reflect.get(t, prop, receiver);
+        }
+      });
+      if (Blocked.prototype && Blocked.prototype.constructor === Native) {
+        Blocked = function RTCPeerConnection() {
+          deny();
+        };
+      }
+    } catch (e) {
+      Blocked = function RTCPeerConnection() {
+        deny();
+      };
+    }
+    blockedConstructors.add(Blocked);
+    const desc = {
+      value: Blocked,
+      writable: true,
+      enumerable: false,
+      configurable: true
+    };
+    const patch = (obj, name) => {
+      try {
+        if (obj && Object.prototype.hasOwnProperty.call(obj, name)) {
+          Object.defineProperty(obj, name, desc);
+        }
+      } catch (e) {
+      }
+    };
+    patch(G, "RTCPeerConnection");
+    patch(G, "webkitRTCPeerConnection");
+    patch(G, "mozRTCPeerConnection");
+    try {
+      if (G.Window && Object.prototype.hasOwnProperty.call(G.Window.prototype, "RTCPeerConnection")) {
+        Object.defineProperty(G.Window.prototype, "RTCPeerConnection", desc);
+      }
+    } catch (e) {
+    }
+    return (G.RTCPeerConnection || G.webkitRTCPeerConnection) === Blocked;
+  }
+
   // src/main.ts
   var page = unsafeWindow;
   var active = readSettings();
   var rtc = false;
+  var watching = false;
+  var protectFrame;
   var sessionId = "";
   var warning = "";
+  function ensureFrameListener() {
+    if (watching) return;
+    watching = true;
+    watchFrames(page, (frame) => {
+      if (rtc) installWebRTC(frame);
+      protectFrame?.(frame);
+    });
+  }
   function enableRTC(settings) {
-    if (settings.enabled && settings.webrtc && !rtc) rtc = installWebRTC(page);
+    if (!settings.enabled || !settings.webrtc || rtc) return;
+    rtc = installWebRTC(page);
+    if (rtc) ensureFrameListener();
   }
   enableRTC(active);
   if (active.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
     try {
       const session = loadSession();
       sessionId = session.id;
-      install3(page, active, session.key);
+      protectFrame = install3(page, active, session.key);
+      ensureFrameListener();
     } catch {
       warning = "\u6307\u7EB9\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u811A\u672C\u5B58\u50A8\u6743\u9650\u3002";
     }
