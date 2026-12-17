@@ -28,7 +28,7 @@ export function initScript(settings = {}, interactive = false) {
       Element.prototype.attachShadow = function (init) {
         return attach.call(this, { ...init, mode: 'open' });
       };
-      window.queryLocalFonts = async () => [{family: 'DejaVu Sans'}, {family: 'ExtraFont'}];
+      window.queryLocalFonts = async () => [{family: 'Arial'}, {family: 'DejaVu Sans'}, {family: 'ExtraFont'}];
       window.originals = () => [CanvasRenderingContext2D.prototype.getImageData,
         WebGLRenderingContext.prototype.getParameter, AudioBuffer.prototype.getChannelData,
         FontFaceSet.prototype.check, RTCPeerConnection];

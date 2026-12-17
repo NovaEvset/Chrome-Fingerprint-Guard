@@ -54,7 +54,8 @@ try {
   assert.deepEqual(await changes(), [true, true, true, true, true]);
   assert.equal(await page.evaluate(rtc), 'NotAllowedError');
   assert.equal(await page.evaluate(() => window.__FP_DIAG__), undefined);
-  assert.deepEqual(await page.evaluate(() => queryLocalFonts()), [{ family: 'DejaVu Sans' }]);
+  const family = await page.evaluate(() => /^Win|^Mac/i.test(navigator.platform) ? 'Arial' : 'DejaVu Sans');
+  assert.deepEqual(await page.evaluate(() => queryLocalFonts()), [{ family }]);
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();

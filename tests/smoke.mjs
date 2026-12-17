@@ -375,8 +375,10 @@ async function main() {
   const audioA = await pageA.evaluate(audioProbe);
   const audioB = await pageB.evaluate(audioProbe);
   const audioASub = await pageASub.evaluate(audioProbe);
-  if (!cleanAudio.ok || !audioA.ok || !audioB.ok || !audioASub.ok) {
+  if (!cleanAudio.ok) {
     warn('OfflineAudioContext unavailable; audio checks skipped');
+  } else if (!audioA.ok || !audioB.ok || !audioASub.ok) {
+    check('protected pages retain OfflineAudioContext support', false, JSON.stringify({audioA, audioB, audioASub}));
   } else {
     check('audio protection changes output', audioA.channel !== cleanAudio.channel,
       audioA.channel + ' vs ' + cleanAudio.channel);
@@ -413,8 +415,10 @@ async function main() {
   await pageA.reload();
   const glAReload = await pageA.evaluate(webglProbe);
   const glB = await pageB.evaluate(webglProbe);
-  if (!cleanGl.supported || !glA.supported || !glB.supported) {
+  if (!cleanGl.supported) {
     warn('WebGL unavailable; WebGL checks skipped');
+  } else if (!glA.supported || !glB.supported || !glAReload.supported) {
+    check('protected pages retain WebGL support', false);
   } else {
     const brand = (s) => {
       const v = String(s || '');
@@ -461,7 +465,7 @@ async function main() {
     JSON.stringify(fontA) + ' vs ' + JSON.stringify(fontB));
 
   const fontCheck = await pageA.evaluate(() => ({
-    known: document.fonts.check('16px "DejaVu Sans"'),
+    known: document.fonts.check(/^Win|^Mac/i.test(navigator.platform) ? '16px "Arial"' : '16px "DejaVu Sans"'),
     missing: document.fonts.check('16px "DefinitelyMissingFontXYZ"')
   }));
   check('platform default font is reported available', fontCheck.known === true,
