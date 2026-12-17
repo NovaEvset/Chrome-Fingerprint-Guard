@@ -1,11 +1,20 @@
 import { install, watchFrames } from './inject';
 import { registerPanel } from './panel';
 import { loadSession } from './session';
-import { readSettings, type Settings } from './settings';
+import { options, readSettings, type Settings } from './settings';
 import { installWebRTC } from './webrtc-guard';
 
 const page = unsafeWindow;
-const active = readSettings();
+let active: Settings;
+try {
+  active = readSettings();
+} catch {
+  if (page.top === page) {
+    GM_registerMenuCommand('FP Guard 设置', () => {
+      alert('设置读取失败，当前页未安装防护。请检查油猴存储权限后刷新。');
+    });
+  }
+}
 let rtc = false;
 let watching = false;
 let protectFrame: (frame: Window) => void;
@@ -28,8 +37,8 @@ function enableRTC(settings: Settings) {
   if (rtc) ensureFrameListener();
 }
 
-enableRTC(active);
-if (active.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
+if (active) enableRTC(active);
+if (active?.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
   try {
     const session = loadSession();
     sessionId = session.id;
@@ -40,9 +49,22 @@ if (active.enabled && (active.canvas || active.audio || active.webgl || active.f
   }
 }
 
-GM_addValueChangeListener<Settings>('settings', (_name, _old, next) => {
-  enableRTC(readSettings(next));
-});
-if (page.top === page) {
-  registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+if (active) {
+  let refresh: (() => void) | undefined;
+  try {
+    for (const key of [...options, 'root']) {
+      GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
+        if (!remote) return;
+        try {
+          if (key === 'enabled' || key === 'webrtc') enableRTC(readSettings());
+          refresh?.();
+        } catch { /* 存储恢复后可重新打开面板。 */ }
+      });
+    }
+  } catch {
+    warning += '跨标签页同步不可用，请刷新后应用设置。';
+  }
+  if (page.top === page) {
+    refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+  }
 }

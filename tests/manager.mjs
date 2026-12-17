@@ -7,7 +7,7 @@ export function initScript(settings = {}, interactive = false) {
   return `(() => {
     if (!['http:', 'https:', 'file:'].includes(location.protocol)) return;
     const unsafeWindow = window;
-    const values = { settings: ${JSON.stringify(settings)},
+    const values = { ...${JSON.stringify(settings)},
       root: { created: Date.now(), seed: Array.from({length:32}, (_, i) => i.toString(16).padStart(2, '0')).join('') } };
     const listeners = new Map();
     const interactive = ${interactive};

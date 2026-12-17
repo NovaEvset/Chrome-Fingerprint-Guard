@@ -44,10 +44,11 @@ function diagnostics(snap: DiagSnapshot): string {
 
 export function registerPanel(active: Settings, id: string, warning: string,
   rtc: () => boolean, enableRTC: (settings: Settings) => void) {
-  let host: HTMLElement;
+  let refresh: (() => void) | undefined;
+  let current: HTMLDialogElement;
   GM_registerMenuCommand('FP Guard 设置', () => {
-    if (host?.isConnected) return;
-    host = document.createElement('div');
+    if (current?.isConnected && current.open) return;
+    const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'closed' });
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(css);
@@ -55,7 +56,11 @@ export function registerPanel(active: Settings, id: string, warning: string,
     const dialog = document.createElement('dialog');
     dialog.setAttribute('aria-label', 'FP Guard 设置');
     root.append(dialog);
-    dialog.onclose = () => host.remove();
+    current = dialog;
+    dialog.onclose = () => {
+      if (current === dialog) refresh = undefined;
+      host.remove();
+    };
 
     function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, text = '') {
       const node = document.createElement(tag);
@@ -88,7 +93,9 @@ export function registerPanel(active: Settings, id: string, warning: string,
         }
       };
     }
-    if (active.enabled && active.diag) {
+    if (active.enabled && active.diag && !active.canvas) {
+      add(dialog, 'p', '当前页 Canvas 防护已关闭，诊断暂停。');
+    } else if (active.enabled && active.diag) {
       let text = '当前页未提供诊断计数。';
       try {
         const snap = (unsafeWindow as any).__FP_DIAG__;
@@ -122,14 +129,19 @@ export function registerPanel(active: Settings, id: string, warning: string,
         inputs[key].disabled = key !== 'enabled' && !saved.enabled;
       }
       const rtcState = rtc() ? '已阻断' : '未阻断';
-      status.textContent = `当前页：${active.enabled ? '已启用' : '已关闭'} · WebRTC ${rtcState}`
+      status.textContent = `加载时总开关：${active.enabled ? '已启用' : '已关闭'} · WebRTC ${rtcState}`
         + (id ? ` · 会话 ${id}` : '') + (warning ? ` · ${warning}` : '');
       const changed = options.some(k => saved[k] !== active[k]) || (id && loadSession().id !== id)
         || (rtc() && !(saved.enabled && saved.webrtc));
       hint.textContent = changed ? '已保存。刷新当前页后应用全部设置。' : '更改自动保存。';
     }
-    update();
+    refresh = () => {
+      try { update(); }
+      catch { hint.textContent = '设置读取失败，请检查油猴存储权限。'; }
+    };
+    refresh();
     document.documentElement.append(host);
     dialog.showModal();
   });
+  return () => refresh?.();
 }

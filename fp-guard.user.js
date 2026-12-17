@@ -2737,7 +2737,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         if (realm[REALM_MARK] === siteId) return;
       } catch (e) {
       }
-      const diag = features.diag ? createDiagState(siteId) : null;
+      const diag = features.canvas && features.diag ? createDiagState(siteId) : null;
       const base = { siteId, platform, realm, diag };
       if (features.canvas) {
         try {
@@ -2834,15 +2834,16 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     diag: false
   };
   var options = Object.keys(defaults);
-  function readSettings(value = GM_getValue("settings", {})) {
+  function readSettings() {
     const result = { ...defaults };
     for (const key of options) {
-      if (typeof value?.[key] === "boolean") result[key] = value[key];
+      const value = GM_getValue(key, defaults[key]);
+      if (typeof value === "boolean") result[key] = value;
     }
     return result;
   }
   function saveOption(key, checked) {
-    GM_setValue("settings", { ...readSettings(), [key]: checked });
+    GM_setValue(key, checked);
   }
 
   // src/panel.ts
@@ -2884,10 +2885,11 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
     return lines.join("\n");
   }
   function registerPanel(active2, id, warning2, rtc2, enableRTC2) {
-    let host;
+    let refresh;
+    let current;
     GM_registerMenuCommand("FP Guard \u8BBE\u7F6E", () => {
-      if (host?.isConnected) return;
-      host = document.createElement("div");
+      if (current?.isConnected && current.open) return;
+      const host = document.createElement("div");
       const root = host.attachShadow({ mode: "closed" });
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(css);
@@ -2895,7 +2897,11 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
       const dialog = document.createElement("dialog");
       dialog.setAttribute("aria-label", "FP Guard \u8BBE\u7F6E");
       root.append(dialog);
-      dialog.onclose = () => host.remove();
+      current = dialog;
+      dialog.onclose = () => {
+        if (current === dialog) refresh = void 0;
+        host.remove();
+      };
       function add(parent, tag, text = "") {
         const node = document.createElement(tag);
         node.textContent = text;
@@ -2927,7 +2933,9 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
           }
         };
       }
-      if (active2.enabled && active2.diag) {
+      if (active2.enabled && active2.diag && !active2.canvas) {
+        add(dialog, "p", "\u5F53\u524D\u9875 Canvas \u9632\u62A4\u5DF2\u5173\u95ED\uFF0C\u8BCA\u65AD\u6682\u505C\u3002");
+      } else if (active2.enabled && active2.diag) {
         let text = "\u5F53\u524D\u9875\u672A\u63D0\u4F9B\u8BCA\u65AD\u8BA1\u6570\u3002";
         try {
           const snap = unsafeWindow.__FP_DIAG__;
@@ -2961,14 +2969,22 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
           inputs[key].disabled = key !== "enabled" && !saved.enabled;
         }
         const rtcState = rtc2() ? "\u5DF2\u963B\u65AD" : "\u672A\u963B\u65AD";
-        status.textContent = `\u5F53\u524D\u9875\uFF1A${active2.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u5173\u95ED"} \xB7 WebRTC ${rtcState}` + (id ? ` \xB7 \u4F1A\u8BDD ${id}` : "") + (warning2 ? ` \xB7 ${warning2}` : "");
+        status.textContent = `\u52A0\u8F7D\u65F6\u603B\u5F00\u5173\uFF1A${active2.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u5173\u95ED"} \xB7 WebRTC ${rtcState}` + (id ? ` \xB7 \u4F1A\u8BDD ${id}` : "") + (warning2 ? ` \xB7 ${warning2}` : "");
         const changed = options.some((k) => saved[k] !== active2[k]) || id && loadSession().id !== id || rtc2() && !(saved.enabled && saved.webrtc);
         hint.textContent = changed ? "\u5DF2\u4FDD\u5B58\u3002\u5237\u65B0\u5F53\u524D\u9875\u540E\u5E94\u7528\u5168\u90E8\u8BBE\u7F6E\u3002" : "\u66F4\u6539\u81EA\u52A8\u4FDD\u5B58\u3002";
       }
-      update();
+      refresh = () => {
+        try {
+          update();
+        } catch {
+          hint.textContent = "\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
+        }
+      };
+      refresh();
       document.documentElement.append(host);
       dialog.showModal();
     });
+    return () => refresh?.();
   }
 
   // src/webrtc-guard.ts
@@ -3044,7 +3060,16 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
 
   // src/main.ts
   var page = unsafeWindow;
-  var active = readSettings();
+  var active;
+  try {
+    active = readSettings();
+  } catch {
+    if (page.top === page) {
+      GM_registerMenuCommand("FP Guard \u8BBE\u7F6E", () => {
+        alert("\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u5F53\u524D\u9875\u672A\u5B89\u88C5\u9632\u62A4\u3002\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u540E\u5237\u65B0\u3002");
+      });
+    }
+  }
   var rtc = false;
   var watching = false;
   var protectFrame;
@@ -3063,8 +3088,8 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
     rtc = installWebRTC(page);
     if (rtc) ensureFrameListener();
   }
-  enableRTC(active);
-  if (active.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
+  if (active) enableRTC(active);
+  if (active?.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
     try {
       const session = loadSession();
       sessionId = session.id;
@@ -3074,10 +3099,24 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
       warning = "\u6307\u7EB9\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u811A\u672C\u5B58\u50A8\u6743\u9650\u3002";
     }
   }
-  GM_addValueChangeListener("settings", (_name, _old, next) => {
-    enableRTC(readSettings(next));
-  });
-  if (page.top === page) {
-    registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+  if (active) {
+    let refresh;
+    try {
+      for (const key of [...options, "root"]) {
+        GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
+          if (!remote) return;
+          try {
+            if (key === "enabled" || key === "webrtc") enableRTC(readSettings());
+            refresh?.();
+          } catch {
+          }
+        });
+      }
+    } catch {
+      warning += "\u8DE8\u6807\u7B7E\u9875\u540C\u6B65\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u540E\u5E94\u7528\u8BBE\u7F6E\u3002";
+    }
+    if (page.top === page) {
+      refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+    }
   }
 })();

@@ -93,7 +93,7 @@ try {
   await open();
   assert.match(await page.locator('pre').innerText(), /toDataURL\s+1 \//);
   await page.getByRole('button', {name: '关闭'}).click();
-  await page.getByRole('dialog').waitFor({state: 'detached'});
+  await page.locator('dialog').waitFor({state: 'detached'});
   await page.evaluate(() => Object.defineProperty(window, '__FP_DIAG__', {
     get() { throw new Error('invalid snapshot'); }
   }) && true);
@@ -118,11 +118,15 @@ try {
   const other = await context.newPage();
   await other.goto(url);
   assert.equal(await other.evaluate(rtc), 'allowed');
+  await other.evaluate(() => menu.open());
+  assert.ok(await other.locator('#canvas').isDisabled());
   await open();
   await page.locator('#enabled').check();
   assert.equal(await page.locator('#audio').isChecked(), false);
   await other.waitForFunction(() => RTCPeerConnection !== before[4], null, { timeout: 5000 });
   assert.equal(await other.evaluate(rtc), 'NotAllowedError');
+  assert.ok(await other.locator('#enabled').isChecked());
+  assert.ok(await other.locator('#canvas').isEnabled());
   const frameRTC = () => {
     const frame = document.createElement('iframe');
     document.body.append(frame);
@@ -140,8 +144,33 @@ try {
   await apply();
   assert.deepEqual(await changes(), [false, false, false, false, true]);
   assert.equal(await page.evaluate(frameRTC), 'NotAllowedError');
+  await open();
+  await page.locator('#diag').check();
+  await apply();
+  await open();
+  assert.match(await page.locator('dialog').innerText(), /诊断暂停/);
   assert.deepEqual(errors, []);
-  console.log('PASS  settings retention and live WebRTC enable across tabs');
+  console.log('PASS  settings retention, live panel sync and independent iframe WebRTC');
+
+  for (const name of ['GM_getValue', 'GM_addValueChangeListener']) {
+    const failure = await browser.newPage();
+    await failure.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<!doctype html>'}));
+    await failure.addInitScript({content: initScript().replace(`const ${name} =`,
+      `const ${name} = () => { throw new Error('unavailable'); }; const unused =`)});
+    await failure.goto(url);
+    if (name === 'GM_getValue') {
+      let message = '';
+      failure.once('dialog', d => { message = d.message(); return d.dismiss(); });
+      await failure.evaluate(() => menu.open());
+      assert.match(message, /设置读取失败/);
+    } else {
+      await failure.evaluate(() => menu.open());
+      assert.equal(await failure.evaluate(() => document.documentElement.lastChild.tagName), 'DIV');
+      assert.equal(await failure.evaluate(rtc), 'NotAllowedError');
+    }
+    await failure.close();
+  }
+  console.log('PASS  menu survives unavailable storage or listeners');
 } finally {
   await browser.close();
 }

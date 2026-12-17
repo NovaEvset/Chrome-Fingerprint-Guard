@@ -28,7 +28,7 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     try {
       if (realm[REALM_MARK] === siteId) return;
     } catch (e) {}
-    const diag = features.diag ? createDiagState(siteId) : null;
+    const diag = features.canvas && features.diag ? createDiagState(siteId) : null;
     const base = { siteId, platform, realm, diag };
     if (features.canvas) {
       try { installCanvasProtection({ ...base, seed: keys.canvas }); } catch (e) {}
