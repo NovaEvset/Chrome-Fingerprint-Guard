@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import { launchBrowser } from './browser.mjs';
+import { INJECT, initScript } from './manager.mjs';
+
+assert.ok(INJECT.startsWith('// ==UserScript==\n'));
+const metadata = INJECT.split('// ==/UserScript==')[0];
+assert.match(metadata, /@run-at\s+document-start/);
+assert.match(metadata, /@sandbox\s+raw/);
+assert.doesNotMatch(metadata, /@noframes|@require|@connect/);
+for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener']) {
+  assert.match(metadata, new RegExp(`@grant\\s+${api}\\b`));
+}
+assert.doesNotMatch(INJECT, /chrome\.(storage|privacy|scripting|runtime)|__FP_SESSION__|__FP_CONFIG__/);
+console.log('PASS  standalone metadata and grants');
+
+const browser = await launchBrowser();
+try {
+  const context = await browser.newContext();
+  const errors = [];
+  context.on('page', p => p.on('pageerror', e => errors.push(e.message)));
+  await context.route('**/*', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><title>FP Guard test</title>',
+    headers: { 'content-security-policy': "default-src 'none'; require-trusted-types-for 'script'" }
+  }));
+  await context.addInitScript({ content: initScript({}, true) });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  const url = 'https://a.example.test/';
+  await page.goto(url);
+  const changes = () => page.evaluate(() => originals().map((fn, i) => fn !== before[i]));
+  const open = async () => {
+    await page.evaluate(() => menu.open());
+    await page.getByRole('dialog').waitFor();
+  };
+  const apply = async () => {
+    await Promise.all([
+      page.waitForEvent('load'),
+      page.getByRole('button', {name: '应用并刷新当前页'}).click()
+    ]);
+  };
+  const audio = () => page.evaluate(() => {
+    const b = new AudioBuffer({ length: 8192, sampleRate: 44100 });
+    b.copyToChannel(new Float32Array(b.length).fill(.25), 0);
+    return Array.from(b.getChannelData(0)).filter(v => v !== .25).map(v => Math.round(v * 1e8)).join(',');
+  });
+  const rtc = () => {
+    try {
+      const pc = new RTCPeerConnection();
+      pc.close();
+      return 'allowed';
+    } catch (e) { return e.name; }
+  };
+  assert.equal(await page.evaluate(() => menu.label), 'FP Guard 设置');
+  assert.deepEqual(await changes(), [true, true, true, true, true]);
+  assert.equal(await page.evaluate(rtc), 'NotAllowedError');
+  assert.equal(await page.evaluate(() => window.__FP_DIAG__), undefined);
+  assert.deepEqual(await page.evaluate(() => queryLocalFonts()), [{ family: 'DejaVu Sans' }]);
+  const originalAudio = await audio();
+  assert.ok(originalAudio.length);
+  await open();
+  assert.equal(await page.getByRole('checkbox').count(), 7);
+  assert.equal(await page.locator('#diag').isChecked(), false);
+  assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  console.log('PASS  default protection, WebRTC, font list and settings dialog under CSP');
+
+  await page.reload();
+  assert.equal(await audio(), originalAudio);
+  await open();
+  await page.getByRole('button', {name: '轮换密钥'}).click();
+  assert.equal(await audio(), originalAudio);
+  await apply();
+  const secondAudio = await audio();
+  assert.notEqual(secondAudio, originalAudio);
+  await page.evaluate(() => {
+    const root = JSON.parse(localStorage.root);
+    root.created -= 86400000;
+    localStorage.root = JSON.stringify(root);
+  });
+  await page.reload();
+  assert.notEqual(await audio(), secondAudio);
+  await page.evaluate(() => { localStorage.root = '{}'; });
+  await page.reload();
+  assert.ok(await audio());
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.root).seed.length), 64);
+  console.log('PASS  session reuse, manual rotation, 24-hour renewal and invalid storage recovery');
+
+  await open();
+  await page.locator('#diag').check();
+  await apply();
+  await page.evaluate(() => document.createElement('canvas').toDataURL());
+  await open();
+  assert.match(await page.locator('pre').innerText(), /toDataURL\s+1 \//);
+  await page.getByRole('button', {name: '关闭'}).click();
+  await page.getByRole('dialog').waitFor({state: 'detached'});
+  await page.evaluate(() => Object.defineProperty(window, '__FP_DIAG__', {
+    get() { throw new Error('invalid snapshot'); }
+  }) && true);
+  await open();
+  assert.match(await page.locator('pre').innerText(), /不可用/);
+  await page.locator('#diag').uncheck();
+  for (const [index, key] of ['canvas', 'webgl', 'audio', 'fonts', 'webrtc'].entries()) {
+    await page.locator('#' + key).uncheck();
+    await apply();
+    assert.deepEqual(await changes(), Array.from({length: 5}, (_, i) => i !== index));
+    await open();
+    await page.locator('#' + key).check();
+  }
+  await page.locator('#audio').uncheck();
+  await page.locator('#enabled').uncheck();
+  assert.ok(await page.locator('#canvas').isDisabled());
+  await apply();
+  assert.deepEqual(await changes(), [false, false, false, false, false]);
+  assert.equal(await page.evaluate(rtc), 'allowed');
+  console.log('PASS  diagnostics, individual switches and master switch');
+
+  const other = await context.newPage();
+  await other.goto(url);
+  assert.equal(await other.evaluate(rtc), 'allowed');
+  await open();
+  await page.locator('#enabled').check();
+  assert.equal(await page.locator('#audio').isChecked(), false);
+  await other.waitForFunction(() => RTCPeerConnection !== before[4], null, { timeout: 5000 });
+  assert.equal(await other.evaluate(rtc), 'NotAllowedError');
+  await apply();
+  assert.deepEqual(await changes(), [true, true, false, true, true]);
+  assert.deepEqual(errors, []);
+  console.log('PASS  settings retention and live WebRTC enable across tabs');
+} finally {
+  await browser.close();
+}

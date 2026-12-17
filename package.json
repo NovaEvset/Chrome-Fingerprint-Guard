@@ -1,0 +1,17 @@
+{
+  "name": "fp-guard-userscript",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && npm run build && node tests/smoke.mjs && node tests/userscript.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright": "1.66.0",
+    "tldts": "^6.1.0",
+    "typescript": "^5.7.0"
+  }
+}
