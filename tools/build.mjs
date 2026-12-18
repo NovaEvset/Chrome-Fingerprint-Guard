@@ -7,7 +7,7 @@ const metadata = `// ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
 // @version      ${version}
-// @description  按顶级站点保护 Canvas、Audio、WebGL 和字体指纹，可阻断网页 WebRTC 连接。
+// @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
 // @match        file:///*
@@ -18,6 +18,8 @@ const metadata = `// ==UserScript==
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      ipwho.is
 // ==/UserScript==`;
 
 await build({

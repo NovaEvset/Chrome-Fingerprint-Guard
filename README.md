@@ -1,6 +1,6 @@
 # FP Guard · Tampermonkey
 
-基于 FP Guard 0.6.0 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
+基于 FP Guard 0.7.0 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
 
 ## 安装
 
@@ -9,7 +9,7 @@
 3. 打开 Tampermonkey 管理面板，在“实用工具”中从文件导入 `fp-guard.user.js` 并安装。也可新建脚本，用文件全文替换模板后保存。
 4. 刷新目标网页，从油猴菜单打开 **FP Guard 设置**。菜单只在顶层页面注册。
 
-总开关与五项防护默认开启，诊断计数默认关闭。开关自动保存，作用于所有匹配站点。选择“应用并刷新当前页”使全部设置生效，其他标签页在重新加载后生效。关闭总开关会保留分项选择。
+总开关与五项基础防护默认开启，诊断计数默认关闭；时区/语言/定位与窗口尺寸校正默认开启，第三方 Cookie 拦截默认关闭，UA 预设默认为“跟随原生”。开关自动保存，作用于所有匹配站点。选择“应用并刷新当前页”使全部设置生效，其他标签页在重新加载后生效。关闭总开关会保留分项选择。
 
 ## 功能与差异
 
@@ -17,18 +17,23 @@
 | --- | --- |
 | Canvas 2D / OffscreenCanvas | 每个画布独立生成参数，重复读回稳定，PNG 导出与同一画布读取结果一致。透明或极小画布的结果可能重复。 |
 | Audio | 处理 AudioBuffer 和 AnalyserNode 的读取结果。`getChannelData()` 返回副本，写入该副本不会更新原始播放缓冲区。 |
-| WebGL | 在同品牌、同平台、同纹理上限的候选型号内替换 vendor / renderer，缺少候选时保留原值。不同站点可选中同一型号。 |
+| GPU（WebGL / WebGPU） | 同品牌、同平台、同纹理上限的候选型号内替换 WebGL vendor / renderer，并让 WebGPU `adapter.info` 与 `requestAdapterInfo()` 返回同一型号的供应商、架构、设备与描述；缺少候选时保留原值。不同站点可选中同一型号。 |
 | 字体 | 统一 `measureText`、`document.fonts.check()`、本地字体枚举结果。实际文字绘制及 DOM 宽度测量保持原样。 |
+| 出口 IP 环境 | 顶层页面通过 `GM_xmlhttpRequest` 查询 `https://ipwho.is/`，省略凭据与 Referer，超时 8 秒；结果写入油猴存储，6 小时有效。页面加载时在配置缺失、已过期或上次失败时刷新，失败重试有 10 分钟冷却；查询失败保留上一份有效配置并标记已过期。查询结果在下次页面加载生效。 |
+| 时区 / 语言 / 定位 | 按出口 IP 设置 `Date`、`Intl` 默认时区与 `navigator.language` / `languages`，覆盖 `Geolocation` 回调与权限状态为 `granted`，坐标取时区代表点并按会话小幅偏移。只修改页面 JS 可见值，HTTP `Accept-Language` 请求头保持浏览器原生。 |
+| UA 预设 | 提供“跟随原生”、Chrome / Windows、Chrome / macOS、Chrome / Linux。按当前 Chromium 主版本生成 UA，覆盖 Navigator 与 `userAgentData`，并驱动字体、GPU 与窗口平台。只修改页面 JS 可见值，网络请求头保持浏览器原生。 |
+| 窗口尺寸 | 顶层页面检测不可能的 inner / outer / screen 关系时，按平台边框、任务栏与分辨率表生成一致几何值，同时改写 `device-width` / `device-height` 媒体查询；真实 `innerWidth/Height`、布局与 `devicePixelRatio` 保持原生。 |
+| 第三方 Cookie | 仅在第三方帧屏蔽 `document.cookie` 与 `CookieStore` 的脚本读写；服务端 `Set-Cookie`、HttpOnly Cookie 与网络请求 Cookie 仍由浏览器处理。 |
 | WebRTC | 阻断网页新建 `RTCPeerConnection`，可能影响网页通话。开启时向已运行脚本的页面同步阻断设置；解除阻断需刷新。已建立的连接会保留。 |
 | 诊断 | 开启并刷新后，在设置中查看 Canvas API 计数。再次打开面板可更新快照。网页可读取 `window.__FP_DIAG__`，其中包含站点、帧数和计数，不含图像数据。关闭 Canvas 后停止统计。 |
 
-**网络策略**：油猴无法访问 `chrome.privacy`，页面阻断不等于浏览器全局的 `disable_non_proxied_udp`。需要该策略时应使用原扩展。
+**网络策略**：油猴无法访问 `chrome.privacy` 与 `declarativeNetRequest`，页面阻断不等于浏览器全局的 `disable_non_proxied_udp`，第三方 Cookie 拦截仅覆盖脚本可见层，UA 与时区配置不修改请求头。需要网络层策略、网页请求头改写或第三方 Cookie 网络拦截时，应使用原扩展。
 
 **会话**：油猴没有 `chrome.storage.session` 的退出清空语义。脚本把随机根密钥保存在油猴存储中，从首次生成起每 24 小时派生新会话密钥。浏览器重启不会提前轮换。“轮换密钥”立即更新根密钥并重置周期。已有文档保留加载时的参数，刷新后使用新参数。面板显示的是会话摘要前八位。多标签页首次同时初始化时，可能在下一次刷新前使用不同的根密钥。
 
 **站点**：按顶级站点的可注册域名（eTLD+1，含私有后缀）派生各模块密钥。同站子域共享上下文。Chrome 中的跨域 iframe 优先读取 `location.ancestorOrigins`，可访问的同源子帧合并诊断计数。
 
-**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、Worker 和 Worklet 无法保证覆盖。脚本不会修改 UA、时区、语言、屏幕或硬件并发数。指纹防护不能保证匿名。
+**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、Worker 和 Worklet 无法保证覆盖。硬件并发数、deviceMemory 与真实渲染保持原生；时区、语言、UA、窗口几何与脚本可见 Cookie 仅在启用对应开关时覆盖。IP 查询在后台完成后写入存储，当前页面刷新后使用新配置。指纹防护不能保证匿名。
 
 ## 构建与验证
 
@@ -52,7 +57,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` 执行类型检查、打包与两组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。
+`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区、语言、定位、UA、WebGPU / WebGL、窗口几何、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
 
 真实油猴验收：安装后在普通网页打开设置，开启诊断并刷新，执行下列浏览器控制台代码，再次打开设置检查 `toDataURL` 的调用数及保护计数。关闭防护并刷新后，新文档应恢复原生行为。
 

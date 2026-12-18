@@ -2,6 +2,11 @@ import type { DiagState } from './diag';
 
 export type Platform = 'win' | 'mac' | 'linux';
 
+export interface LocaleProfile {
+  timeZone: string;
+  languages: string[];
+}
+
 export interface PatchOptions {
   /** eTLD+1 of the top-level site, shared by all frames. */
   siteId: string;

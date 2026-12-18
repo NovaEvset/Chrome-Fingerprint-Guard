@@ -2,8 +2,19 @@ import { readFileSync } from 'node:fs';
 
 export const INJECT = readFileSync(new URL('../fp-guard.user.js', import.meta.url), 'utf8');
 
+const TOKYO_IP = {
+  success: true,
+  ip: '203.0.113.7',
+  country_code: 'JP',
+  region: 'Tokyo',
+  city: 'Tokyo',
+  timezone: { id: 'Asia/Tokyo' },
+  latitude: 35.68,
+  longitude: 139.76
+};
+
 // 核心回归使用固定的测试输入，各站点及子帧可重复比较。
-export function initScript(settings = {}, interactive = false) {
+export function initScript(settings = {}, interactive = false, ipReply = TOKYO_IP) {
   return `(() => {
     if (!['http:', 'https:', 'file:'].includes(location.protocol)) return;
     const unsafeWindow = window;
@@ -11,8 +22,14 @@ export function initScript(settings = {}, interactive = false) {
       root: { created: Date.now(), seed: Array.from({length:32}, (_, i) => i.toString(16).padStart(2, '0')).join('') } };
     const listeners = new Map();
     const interactive = ${interactive};
-    const GM_getValue = (name, fallback) => interactive
-      ? JSON.parse(localStorage.getItem(name) || 'null') ?? fallback : values[name] ?? fallback;
+    const ipReply = ${JSON.stringify(ipReply)};
+    const GM_getValue = (name, fallback) => {
+      if (interactive) {
+        const stored = localStorage.getItem(name);
+        if (stored !== null) return JSON.parse(stored);
+      }
+      return values[name] ?? fallback;
+    };
     const GM_setValue = (name, val) => {
       const prev = GM_getValue(name);
       if (interactive) localStorage.setItem(name, JSON.stringify(val));
@@ -21,6 +38,17 @@ export function initScript(settings = {}, interactive = false) {
     };
     const GM_addValueChangeListener = (name, cb) => listeners.set(name, cb);
     const GM_registerMenuCommand = (label, open) => { window.menu = {label, open}; };
+    const GM_xmlhttpRequest = (details) => {
+      window.gmRequests = window.gmRequests || [];
+      window.gmRequests.push(details.url);
+      setTimeout(() => {
+        if (window.__gmFail) {
+          details.onerror?.({});
+        } else {
+          details.onload?.({ status: 200, responseText: JSON.stringify(window.__mockIp || ipReply) });
+        }
+      }, 0);
+    };
     if (interactive) {
       addEventListener('storage', event => listeners.get(event.key)?.(event.key,
         JSON.parse(event.oldValue), JSON.parse(event.newValue), true));

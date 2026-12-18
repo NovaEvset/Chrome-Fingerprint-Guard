@@ -26,8 +26,8 @@ function hostnameFromUrl(value: string | null | undefined): string {
   }
 }
 
-function topLevelHost(window: Window): string {
-  const { location, document } = window;
+function topLevelHost(win: any): string {
+  const { location, document } = win;
   // In a child frame, ancestorOrigins is ordered parent-first; the last entry
   // is the top-level origin.
   try {
@@ -42,15 +42,15 @@ function topLevelHost(window: Window): string {
   // during document_start. If same-origin access to the top/parent window is
   // available, use it; cross-origin access throws and is ignored.
   try {
-    if (window.top && window.top !== window) {
-      const host = hostnameFromUrl(window.top.location.origin);
+    if (win.top && win.top !== win) {
+      const host = hostnameFromUrl(win.top.location.origin);
       if (host) return host;
     }
   } catch (e) {}
 
   try {
-    if (window.parent && window.parent !== window) {
-      const host = hostnameFromUrl(window.parent.location.origin);
+    if (win.parent && win.parent !== win) {
+      const host = hostnameFromUrl(win.parent.location.origin);
       if (host) return host;
     }
   } catch (e) {}
@@ -58,7 +58,7 @@ function topLevelHost(window: Window): string {
   // A top-level document can have a cross-site referrer; use its own origin
   // before the referrer so navigation history cannot change the site context.
   try {
-    if (window.top === window) {
+    if (win.top === win) {
       const origin = location.origin;
       if (origin && origin !== 'null') {
         const host = hostnameFromUrl(origin);
@@ -102,6 +102,18 @@ function siteIdFromHost(host: string): string {
 }
 
 /** Registrable top-level site (eTLD+1) shared by all frames of that site. */
-export function getTopLevelSiteId(): string {
-  return siteIdFromHost(topLevelHost(unsafeWindow));
+export function getTopLevelSiteId(win?: any): string {
+  const target = win || (typeof window !== 'undefined' ? window : globalThis);
+  return siteIdFromHost(topLevelHost(target));
+}
+
+export function getOwnSiteId(win?: any): string {
+  const target = win || (typeof window !== 'undefined' ? window : globalThis);
+  try {
+    const loc = target.location;
+    const host = hostnameFromUrl(loc && loc.origin) || normalizeHost((loc && loc.hostname) || '');
+    return siteIdFromHost(host);
+  } catch (e) {
+    return FALLBACK_SITE_ID;
+  }
 }

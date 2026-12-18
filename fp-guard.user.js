@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.6.0
-// @description  按顶级站点保护 Canvas、Audio、WebGL 和字体指纹，可阻断网页 WebRTC 连接。
+// @version      0.7.0
+// @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
 // @match        file:///*
@@ -13,6 +13,8 @@
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_xmlhttpRequest
+// @connect      ipwho.is
 // ==/UserScript==
 /* tldts / tldts-core (MIT)
 Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
@@ -1706,6 +1708,1542 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/geolocation.ts
+  var installedRealms4 = /* @__PURE__ */ new WeakSet();
+  function installGeolocationProtection(realm, profile) {
+    if (!realm || installedRealms4.has(realm)) return;
+    if (!profile || !Number.isFinite(profile.latitude) || !Number.isFinite(profile.longitude)) return;
+    try {
+      install3(realm, profile);
+      installedRealms4.add(realm);
+    } catch (e) {
+    }
+  }
+  function install3(G, profile) {
+    const nav = G.navigator;
+    const Proto = G.Geolocation && G.Geolocation.prototype;
+    const nativeGet = Proto && Proto.getCurrentPosition;
+    const nativeWatch = Proto && Proto.watchPosition;
+    const nativeClear = Proto && Proto.clearWatch;
+    if (!nav || !nav.geolocation || typeof nativeGet !== "function") return;
+    const seed = profile.seed instanceof Uint8Array ? profile.seed : new Uint8Array(0);
+    let lat = profile.latitude;
+    let lon = profile.longitude;
+    if (seed.length) {
+      const digest = hmacSha256(seed, "fp-guard/geo/jitter-v1");
+      const a = readUint32BE(digest, 0);
+      const b = readUint32BE(digest, 4);
+      lat += (a % 4001 - 2e3) / 1e5;
+      lon += (b % 4001 - 2e3) / 1e5;
+      lat = Math.max(-90, Math.min(90, Math.round(lat * 1e6) / 1e6));
+      lon = Math.max(-180, Math.min(180, Math.round(lon * 1e6) / 1e6));
+    }
+    const accuracy = Number.isFinite(profile.accuracy) && profile.accuracy > 0 ? profile.accuracy : 5e3;
+    const setTimeoutNative = G.setTimeout ? G.setTimeout.bind(G) : setTimeout;
+    const DateCtor = G.Date;
+    const now = () => typeof DateCtor.now === "function" ? DateCtor.now() : Date.now();
+    function makeCoords() {
+      const coordsProto = G.GeolocationCoordinates && G.GeolocationCoordinates.prototype;
+      const coords = coordsProto ? Object.create(coordsProto) : {};
+      const values = {
+        latitude: lat,
+        longitude: lon,
+        accuracy,
+        altitude: null,
+        altitudeAccuracy: null,
+        heading: null,
+        speed: null
+      };
+      for (const key of Object.keys(values)) {
+        try {
+          Object.defineProperty(coords, key, {
+            configurable: true,
+            enumerable: true,
+            get() {
+              return values[key];
+            }
+          });
+        } catch (e) {
+        }
+      }
+      try {
+        Object.defineProperty(coords, "toJSON", {
+          configurable: true,
+          writable: true,
+          value() {
+            return {
+              latitude: lat,
+              longitude: lon,
+              accuracy,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null
+            };
+          }
+        });
+      } catch (e) {
+      }
+      return coords;
+    }
+    function makePosition() {
+      const posProto = G.GeolocationPosition && G.GeolocationPosition.prototype;
+      const position = posProto ? Object.create(posProto) : {};
+      const coords = makeCoords();
+      const timestamp = now();
+      try {
+        Object.defineProperty(position, "coords", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return coords;
+          }
+        });
+        Object.defineProperty(position, "timestamp", {
+          configurable: true,
+          enumerable: true,
+          get() {
+            return timestamp;
+          }
+        });
+        Object.defineProperty(position, "toJSON", {
+          configurable: true,
+          writable: true,
+          value() {
+            return { coords, timestamp };
+          }
+        });
+      } catch (e) {
+      }
+      return position;
+    }
+    function getCurrentPosition(success, error, options2) {
+      if (typeof success !== "function") throw new TypeError("success callback is required");
+      void error;
+      void options2;
+      setTimeoutNative(() => {
+        success.call(nav, makePosition());
+      }, 0);
+    }
+    let nextId = 1;
+    const watches = /* @__PURE__ */ new Map();
+    function watchPosition(success, error, options2) {
+      if (typeof success !== "function") throw new TypeError("success callback is required");
+      const id = nextId++;
+      void error;
+      void options2;
+      const timer = setTimeoutNative(() => {
+        watches.delete(id);
+        success.call(nav, makePosition());
+      }, 0);
+      watches.set(id, timer);
+      return id;
+    }
+    function clearWatch(id) {
+      const timer = watches.get(id);
+      if (timer !== void 0) {
+        try {
+          G.clearTimeout(timer);
+        } catch (e) {
+        }
+        watches.delete(id);
+      }
+    }
+    try {
+      Object.defineProperty(Proto, "getCurrentPosition", {
+        configurable: true,
+        writable: true,
+        enumerable: true,
+        value: getCurrentPosition
+      });
+      Object.defineProperty(Proto, "watchPosition", {
+        configurable: true,
+        writable: true,
+        enumerable: true,
+        value: watchPosition
+      });
+      Object.defineProperty(Proto, "clearWatch", {
+        configurable: true,
+        writable: true,
+        enumerable: true,
+        value: clearWatch
+      });
+    } catch (e) {
+    }
+    const Permissions = G.Permissions && G.Permissions.prototype;
+    const nativeQuery = Permissions && Permissions.query;
+    if (typeof nativeQuery === "function") {
+      try {
+        Object.defineProperty(Permissions, "query", {
+          configurable: true,
+          writable: true,
+          enumerable: true,
+          value: function(descriptor) {
+            const result = Reflect.apply(nativeQuery, this, [descriptor]);
+            if (!descriptor || descriptor.name !== "geolocation") return result;
+            return Promise.resolve(result).then((status) => new Proxy(status, {
+              get(target, prop) {
+                if (prop === "state") return "granted";
+                const value = Reflect.get(target, prop, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+            }));
+          }
+        });
+      } catch (e) {
+      }
+    }
+  }
+
+  // src/geometry.ts
+  var INSETS = {
+    win: { chromeWidth: 16, chromeHeight: 87, taskbar: 48, availTop: 0 },
+    mac: { chromeWidth: 0, chromeHeight: 87, taskbar: 70, availTop: 25 },
+    linux: { chromeWidth: 16, chromeHeight: 87, taskbar: 32, availTop: 0 }
+  };
+  var SCREEN_CATALOG = [
+    [1280, 720],
+    [1366, 768],
+    [1440, 900],
+    [1536, 864],
+    [1600, 900],
+    [1920, 1080],
+    [1920, 1200],
+    [2048, 1152],
+    [2560, 1440],
+    [2560, 1600],
+    [3440, 1440],
+    [3840, 2160],
+    [3840, 2400],
+    [5120, 2880]
+  ];
+  var installed = /* @__PURE__ */ new WeakSet();
+  var states = /* @__PURE__ */ new WeakMap();
+  function findDescriptor(obj, prop) {
+    let current = obj;
+    while (current) {
+      const desc = Object.getOwnPropertyDescriptor(current, prop);
+      if (desc) return { owner: current, desc };
+      current = Object.getPrototypeOf(current);
+    }
+    return null;
+  }
+  function readerFor(owner, prop, thisArg) {
+    const found = findDescriptor(owner, prop);
+    if (found) {
+      if (typeof found.desc.get === "function") {
+        const getter = found.desc.get;
+        return () => getter.call(thisArg);
+      }
+      if ("value" in found.desc) {
+        const value = found.desc.value;
+        return () => value;
+      }
+    }
+    return () => thisArg[prop];
+  }
+  function num(value, fallback) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  }
+  function installGeometryProtection(options2) {
+    const G = options2 && options2.realm || globalThis;
+    if (!G || installed.has(G)) return;
+    try {
+      if (G.top !== G) return;
+    } catch (e) {
+      return;
+    }
+    try {
+      install4(G, options2 || {});
+      installed.add(G);
+    } catch (e) {
+    }
+  }
+  function install4(G, options2) {
+    const platform = options2.platform === "win" || options2.platform === "mac" || options2.platform === "linux" ? options2.platform : "linux";
+    const opts = { ...options2, platform };
+    states.set(G, { options: opts });
+    const doc = G.document;
+    const screenObj = G.screen;
+    const winReaders = {};
+    for (const prop of [
+      "innerWidth",
+      "innerHeight",
+      "outerWidth",
+      "outerHeight",
+      "screenX",
+      "screenY",
+      "devicePixelRatio"
+    ]) {
+      winReaders[prop] = readerFor(G, prop, G);
+    }
+    const screenProto = G.Screen && G.Screen.prototype;
+    const screenReaders = {};
+    for (const prop of ["width", "height", "availWidth", "availHeight", "availLeft", "availTop"]) {
+      screenReaders[prop] = screenProto ? readerFor(screenProto, prop, screenObj) : () => screenObj[prop];
+    }
+    function readNative2() {
+      let fullscreen = false;
+      try {
+        fullscreen = !!(doc && doc.fullscreenElement);
+      } catch (e) {
+      }
+      return {
+        innerWidth: Math.round(num(winReaders.innerWidth(), 0)),
+        innerHeight: Math.round(num(winReaders.innerHeight(), 0)),
+        outerWidth: Math.round(num(winReaders.outerWidth(), 0)),
+        outerHeight: Math.round(num(winReaders.outerHeight(), 0)),
+        screenX: Math.round(num(winReaders.screenX(), 0)),
+        screenY: Math.round(num(winReaders.screenY(), 0)),
+        screenWidth: Math.round(num(screenReaders.width(), 0)),
+        screenHeight: Math.round(num(screenReaders.height(), 0)),
+        availWidth: Math.round(num(screenReaders.availWidth(), 0)),
+        availHeight: Math.round(num(screenReaders.availHeight(), 0)),
+        availLeft: Math.round(num(screenReaders.availLeft(), 0)),
+        availTop: Math.round(num(screenReaders.availTop(), 0)),
+        devicePixelRatio: num(winReaders.devicePixelRatio(), 1) || 1,
+        fullscreen
+      };
+    }
+    function validate(n) {
+      const reasons = [];
+      if (!(n.screenWidth > 0) || !(n.screenHeight > 0)) reasons.push("screen-invalid");
+      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) reasons.push("viewport-invalid");
+      if (!(n.outerWidth > 0) || !(n.outerHeight > 0)) reasons.push("outer-invalid");
+      if (n.availWidth > n.screenWidth || n.availHeight > n.screenHeight) {
+        reasons.push("avail-exceeds-screen");
+      }
+      if (n.availLeft < 0 || n.availTop < 0) reasons.push("avail-origin-invalid");
+      if (n.innerWidth > n.screenWidth || n.innerHeight > n.screenHeight) {
+        reasons.push("viewport-exceeds-screen");
+      }
+      if (!n.fullscreen) {
+        if (platform === "mac") {
+          if (n.outerHeight <= n.innerHeight) reasons.push("outer-not-taller");
+        } else if (n.outerWidth <= n.innerWidth || n.outerHeight <= n.innerHeight) {
+          reasons.push("outer-not-larger");
+        }
+        if (n.outerWidth === n.innerWidth && n.outerHeight === n.innerHeight) {
+          reasons.push("inner-equals-outer");
+        }
+      }
+      if (n.outerWidth > n.availWidth || n.outerHeight > n.availHeight) {
+        reasons.push("window-exceeds-avail");
+      }
+      if (n.screenX < 0 || n.screenY < 0 || n.screenX + n.outerWidth > n.screenWidth || n.screenY + n.outerHeight > n.screenHeight) {
+        reasons.push("position-out-of-screen");
+      }
+      if (n.availWidth === n.screenWidth && n.availHeight === n.screenHeight) {
+        reasons.push("avail-equals-screen");
+      }
+      return reasons;
+    }
+    function derive(n) {
+      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) {
+        return { ...n, platform, corrected: false };
+      }
+      const insets = INSETS[platform];
+      const force = !!opts.force;
+      let outerWidth = n.innerWidth;
+      let outerHeight = n.innerHeight;
+      if (!n.fullscreen) {
+        const nativeCw = n.outerWidth - n.innerWidth;
+        const nativeCh = n.outerHeight - n.innerHeight;
+        const nativeInsetsOk = nativeCw >= 0 && nativeCw <= 64 && nativeCh >= 40 && nativeCh <= 200;
+        let cw = force ? insets.chromeWidth : nativeInsetsOk ? nativeCw : insets.chromeWidth;
+        let ch = force ? insets.chromeHeight : nativeInsetsOk ? nativeCh : insets.chromeHeight;
+        if (platform !== "mac" && cw < 2) cw = insets.chromeWidth;
+        if (ch < 40) ch = insets.chromeHeight;
+        outerWidth = Math.max(1, n.innerWidth + cw);
+        outerHeight = Math.max(1, n.innerHeight + ch);
+      }
+      let sw = n.screenWidth;
+      let sh = n.screenHeight;
+      const needH = outerHeight + insets.availTop + insets.taskbar;
+      const screenFits = sw > 0 && sh > 0 && sw <= 2e4 && sh <= 2e4 && sw >= outerWidth && sh >= needH;
+      if (!screenFits || !n.fullscreen && (sw <= 0 || sh <= 0)) {
+        const found = SCREEN_CATALOG.find(([candidateW, candidateH]) => candidateW >= outerWidth && candidateH >= needH);
+        if (found) {
+          sw = found[0];
+          sh = found[1];
+        } else {
+          sw = Math.ceil((outerWidth + 160) / 160) * 160;
+          sh = Math.ceil((needH + 120) / 90) * 90;
+        }
+      }
+      const availLeft = 0;
+      const availTop = insets.availTop;
+      let availWidth = Math.max(sw, outerWidth);
+      let availHeight = Math.max(insets.availTop + outerHeight, sh - insets.taskbar);
+      if (availWidth > sw) sw = availWidth;
+      if (availHeight > sh) sh = availHeight;
+      if (availWidth === sw && availHeight === sh && sh - insets.taskbar >= outerHeight) {
+        availHeight = sh - insets.taskbar;
+      }
+      const screenX = Math.max(availLeft, availLeft + Math.floor((availWidth - outerWidth) / 2));
+      const screenY = Math.max(availTop, availTop + Math.floor((availHeight - outerHeight) / 2));
+      return {
+        ...n,
+        platform,
+        outerWidth,
+        outerHeight,
+        screenWidth: sw,
+        screenHeight: sh,
+        availWidth,
+        availHeight,
+        availLeft,
+        availTop,
+        screenX,
+        screenY,
+        corrected: true
+      };
+    }
+    function snapshot() {
+      const native = readNative2();
+      const reasons = validate(native);
+      const forced = !!opts.force;
+      const corrected = reasons.length > 0 || forced;
+      const reported2 = corrected ? derive(native) : { ...native, platform, corrected: false };
+      if (corrected) reported2.corrected = true;
+      return { native, reported: reported2, reasons: forced ? [...reasons, "platform-preset"] : reasons, forced };
+    }
+    function reported() {
+      return snapshot().reported;
+    }
+    function patchWindowGetter(name, getter) {
+      try {
+        const own = Object.getOwnPropertyDescriptor(G, name);
+        if (!own || own.configurable) {
+          Object.defineProperty(G, name, {
+            configurable: true,
+            enumerable: own ? own.enumerable : true,
+            get() {
+              return getter(reported());
+            }
+          });
+          return;
+        }
+      } catch (e) {
+      }
+      try {
+        const proto = G.Window && G.Window.prototype;
+        const desc = proto && Object.getOwnPropertyDescriptor(proto, name);
+        if (proto && (!desc || desc.configurable !== false)) {
+          Object.defineProperty(proto, name, {
+            configurable: true,
+            enumerable: desc ? desc.enumerable : true,
+            get() {
+              return getter(reported());
+            }
+          });
+        }
+      } catch (e) {
+      }
+    }
+    patchWindowGetter("outerWidth", (s) => s.outerWidth);
+    patchWindowGetter("outerHeight", (s) => s.outerHeight);
+    patchWindowGetter("screenX", (s) => s.screenX);
+    patchWindowGetter("screenY", (s) => s.screenY);
+    if (screenProto) {
+      const patchScreen = (name, getter) => {
+        try {
+          const desc = Object.getOwnPropertyDescriptor(screenProto, name);
+          if (desc && desc.configurable === false) return;
+          Object.defineProperty(screenProto, name, {
+            configurable: true,
+            enumerable: desc ? desc.enumerable : true,
+            get() {
+              return getter(reported());
+            }
+          });
+        } catch (e) {
+        }
+      };
+      patchScreen("width", (s) => s.screenWidth);
+      patchScreen("height", (s) => s.screenHeight);
+      patchScreen("availWidth", (s) => s.availWidth);
+      patchScreen("availHeight", (s) => s.availHeight);
+      patchScreen("availLeft", (s) => s.availLeft);
+      patchScreen("availTop", (s) => s.availTop);
+    }
+    function evaluateDeviceQuery(query, s) {
+      const text = String(query || "").trim();
+      if (!text || /,|\bnot\b|\bonly\b/i.test(text)) return null;
+      const parts = text.split(/\s+and\s+/i);
+      let matchedAny = false;
+      for (const raw of parts) {
+        const match = /^\(\s*(min-|max-)?device-(width|height)\s*:\s*([\d.]+)px\s*\)$/i.exec(raw.trim());
+        if (!match) return null;
+        matchedAny = true;
+        const actual = match[2].toLowerCase() === "width" ? s.screenWidth : s.screenHeight;
+        const expected = Number(match[3]);
+        if (!Number.isFinite(expected)) return null;
+        const mode = (match[1] || "").toLowerCase();
+        if (mode === "min-" && actual < expected) return false;
+        if (mode === "max-" && actual > expected) return false;
+        if (!mode && actual !== expected) return false;
+      }
+      return matchedAny ? true : null;
+    }
+    function fakeMediaQuery(query, matches) {
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener() {
+        },
+        removeListener() {
+        },
+        addEventListener() {
+        },
+        removeEventListener() {
+        },
+        dispatchEvent() {
+          return false;
+        }
+      };
+    }
+    const nativeMatchMedia = G.matchMedia;
+    if (typeof nativeMatchMedia === "function") {
+      try {
+        Object.defineProperty(G, "matchMedia", {
+          configurable: true,
+          writable: true,
+          value: function(query) {
+            try {
+              if (typeof query === "string" && /device-(?:width|height)/i.test(query)) {
+                const s = reported();
+                const outcome = evaluateDeviceQuery(query, s);
+                if (outcome !== null) return fakeMediaQuery(query, outcome);
+              }
+            } catch (e) {
+            }
+            return Reflect.apply(nativeMatchMedia, G, [query]);
+          }
+        });
+      } catch (e) {
+      }
+    }
+    try {
+      Object.defineProperty(G, "__FP_GEOMETRY__", {
+        configurable: true,
+        enumerable: false,
+        get() {
+          const snap = snapshot();
+          return {
+            platform: snap.reported.platform,
+            corrected: snap.reported.corrected,
+            forced: snap.forced,
+            reasons: snap.reasons,
+            native: { ...snap.native },
+            reported: { ...snap.reported }
+          };
+        }
+      });
+    } catch (e) {
+    }
+  }
+
+  // src/gpu.ts
+  var VENDOR_LABEL = {
+    nvidia: "NVIDIA",
+    amd: "AMD",
+    intel: "Intel",
+    apple: "Apple",
+    google: "Google",
+    microsoft: "Microsoft",
+    unknown: ""
+  };
+  var VENDOR_PLAIN = {
+    nvidia: "NVIDIA Corporation",
+    amd: "AMD",
+    intel: "Intel Inc.",
+    apple: "Apple Inc.",
+    google: "Google Inc.",
+    microsoft: "Microsoft Corporation",
+    unknown: ""
+  };
+  function gpu(model, renderer, maxTexture) {
+    return { model, renderer, maxTexture };
+  }
+  var SWIFTSHADER_SUBZERO = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM8 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 8.0.0) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM9 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 9.0.0) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM10 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM10_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM12 = "ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
+  var SWIFTSHADER_LLVM12_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
+  function swiftshaderModels(maxTexture) {
+    return [
+      gpu("SwiftShader Device (Subzero)", SWIFTSHADER_SUBZERO, maxTexture),
+      gpu("SwiftShader Device (LLVM 8.0.0)", SWIFTSHADER_LLVM8, maxTexture),
+      gpu("SwiftShader Device (LLVM 9.0.0)", SWIFTSHADER_LLVM9, maxTexture),
+      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10, maxTexture),
+      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10_VK13, maxTexture),
+      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12, maxTexture),
+      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12_VK13, maxTexture)
+    ];
+  }
+  var SWIFTSHADER_PROFILES = [
+    ...swiftshaderModels(8192),
+    ...swiftshaderModels(16384)
+  ];
+  var GPU_LIBRARY = {
+    win: {
+      nvidia: [
+        gpu("NVIDIA GeForce RTX 4090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 4080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 4070 Ti", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 3090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 3080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 3070", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 3060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce RTX 2060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce GTX 1660 SUPER", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce GTX 1080 Ti", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce GTX 1060 6GB", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 6GB Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce GTX 1650", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("NVIDIA GeForce GTX 760", "ANGLE (NVIDIA, NVIDIA GeForce GTX 760 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("NVIDIA GeForce GTX 670", "ANGLE (NVIDIA, NVIDIA GeForce GTX 670 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("NVIDIA GeForce GTX 660", "ANGLE (NVIDIA, NVIDIA GeForce GTX 660 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
+      ],
+      amd: [
+        gpu("AMD Radeon RX 7900 XTX", "ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 7800 XT", "ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 7600", "ANGLE (AMD, AMD Radeon RX 7600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 6900 XT", "ANGLE (AMD, AMD Radeon RX 6900 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 6800 XT", "ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 6700 XT", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 6600", "ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 5700 XT", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 580", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon RX 480", "ANGLE (AMD, AMD Radeon RX 480 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("AMD Radeon HD 7850", "ANGLE (AMD, AMD Radeon HD 7850 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("AMD Radeon HD 7770", "ANGLE (AMD, AMD Radeon HD 7770 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("AMD Radeon R7 360", "ANGLE (AMD, AMD Radeon R7 360 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
+      ],
+      intel: [
+        gpu("Intel(R) UHD Graphics 630", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("Intel(R) UHD Graphics 620", "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("Intel(R) Iris(R) Xe Graphics", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("Intel(R) Arc(TM) A770 Graphics", "ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("Intel(R) HD Graphics 530", "ANGLE (Intel, Intel(R) HD Graphics 530 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
+        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("Intel(R) HD Graphics 3000", "ANGLE (Intel, Intel(R) HD Graphics 3000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
+        gpu("Intel(R) HD Graphics 2500", "ANGLE (Intel, Intel(R) HD Graphics 2500 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
+      ],
+      google: SWIFTSHADER_PROFILES,
+      microsoft: [
+        gpu(
+          "Microsoft Basic Render Driver",
+          "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
+          16384
+        )
+      ]
+    },
+    mac: {
+      apple: [
+        gpu("Apple M1", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)", 16384),
+        gpu("Apple M1 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)", 16384),
+        gpu("Apple M1 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)", 16384),
+        gpu("Apple M1 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Ultra, Unspecified Version)", 16384),
+        gpu("Apple M2", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)", 16384),
+        gpu("Apple M2 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)", 16384),
+        gpu("Apple M2 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)", 16384),
+        gpu("Apple M2 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Ultra, Unspecified Version)", 16384),
+        gpu("Apple M3", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)", 16384),
+        gpu("Apple M3 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)", 16384),
+        gpu("Apple M3 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)", 16384),
+        gpu("Apple M4", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)", 16384),
+        gpu("Apple M4 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)", 16384),
+        gpu("Apple M4 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)", 16384)
+      ],
+      intel: [
+        gpu("Intel(R) Iris(TM) Plus Graphics 640", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 640, OpenGL 4.1)", 16384),
+        gpu("Intel(R) Iris(TM) Plus Graphics 655", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 655, OpenGL 4.1)", 16384),
+        gpu("Intel(R) Iris(TM) Pro Graphics 580", "ANGLE (Intel, Intel(R) Iris(TM) Pro Graphics 580, OpenGL 4.1)", 16384),
+        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000, OpenGL 4.1)", 8192),
+        gpu("Intel(R) HD Graphics 5000", "ANGLE (Intel, Intel(R) HD Graphics 5000, OpenGL 4.1)", 8192),
+        gpu("Intel(R) Iris(TM) Graphics 5100", "ANGLE (Intel, Intel(R) Iris(TM) Graphics 5100, OpenGL 4.1)", 8192)
+      ],
+      amd: [
+        gpu("AMD Radeon Pro 5500M", "ANGLE (AMD, AMD Radeon Pro 5500M, OpenGL 4.1)", 16384),
+        gpu("AMD Radeon Pro 5600M", "ANGLE (AMD, AMD Radeon Pro 5600M, OpenGL 4.1)", 16384),
+        gpu("AMD Radeon Pro 5700 XT", "ANGLE (AMD, AMD Radeon Pro 5700 XT, OpenGL 4.1)", 16384),
+        gpu("AMD Radeon Pro Vega 20", "ANGLE (AMD, AMD Radeon Pro Vega 20, OpenGL 4.1)", 16384),
+        gpu("AMD Radeon Pro 450", "ANGLE (AMD, AMD Radeon Pro 450, OpenGL 4.1)", 8192),
+        gpu("AMD Radeon Pro 455", "ANGLE (AMD, AMD Radeon Pro 455, OpenGL 4.1)", 8192),
+        gpu("AMD Radeon Pro 460", "ANGLE (AMD, AMD Radeon Pro 460, OpenGL 4.1)", 8192)
+      ],
+      google: SWIFTSHADER_PROFILES
+    },
+    linux: {
+      intel: [
+        gpu(
+          "Intel(R) UHD Graphics 620",
+          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "Intel(R) UHD Graphics 630",
+          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "Intel(R) Iris(R) Xe Graphics",
+          "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "Intel(R) Graphics",
+          "ANGLE (Intel, Mesa Intel(R) Graphics (ADL GT2), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "Intel(R) HD Graphics 4000",
+          "ANGLE (Intel, Mesa Intel(R) HD Graphics 4000 (IVB GT2), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "Intel(R) HD Graphics 530",
+          "ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "Intel(R) HD Graphics 5500",
+          "ANGLE (Intel, Mesa Intel(R) HD Graphics 5500 (BDW GT2), OpenGL 4.6)",
+          8192
+        )
+      ],
+      amd: [
+        gpu(
+          "AMD Radeon RX 6600",
+          "ANGLE (AMD, Mesa AMD Radeon RX 6600 (radeonsi, navi23, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "AMD Radeon RX 6700 XT",
+          "ANGLE (AMD, Mesa AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "AMD Radeon RX 6800 XT",
+          "ANGLE (AMD, Mesa AMD Radeon RX 6800 XT (radeonsi, navi21, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "AMD Radeon RX 5700 XT",
+          "ANGLE (AMD, Mesa AMD Radeon RX 5700 XT (radeonsi, navi10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "AMD Radeon RX 580",
+          "ANGLE (AMD, Mesa AMD Radeon RX 580 (radeonsi, polaris10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "AMD Radeon R7 360",
+          "ANGLE (AMD, Mesa AMD Radeon R7 360 (radeonsi, bonaire, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "AMD Radeon HD 7750",
+          "ANGLE (AMD, Mesa AMD Radeon HD 7750 (radeonsi, verde, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "AMD Radeon R9 270",
+          "ANGLE (AMD, Mesa AMD Radeon R9 270 (radeonsi, pitcairn, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
+          8192
+        )
+      ],
+      nvidia: [
+        gpu(
+          "NVIDIA GeForce RTX 3060",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 3070",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (nvidia-0x2484), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 3080",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (nvidia-0x2206), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 2060",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (nvidia-0x1f08), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "NVIDIA GeForce GTX 1660 SUPER",
+          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (nvidia-0x21c4), OpenGL 4.6)",
+          16384
+        ),
+        gpu(
+          "NVIDIA GeForce GTX 1050 Ti",
+          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (nvidia-0x1c82), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "NVIDIA GeForce GTX 960",
+          "ANGLE (NVIDIA, NVIDIA GeForce GTX 960 (nvidia-0x1401), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "NVIDIA GeForce GTX 750 Ti",
+          "ANGLE (NVIDIA, NVIDIA GeForce GTX 750 Ti (nvidia-0x1380), OpenGL 4.6)",
+          8192
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 4090",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (nvidia-0x2684), OpenGL 4.6)",
+          32768
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 3090",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (nvidia-0x2204), OpenGL 4.6)",
+          32768
+        ),
+        gpu(
+          "NVIDIA GeForce RTX 3060",
+          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
+          32768
+        )
+      ],
+      google: SWIFTSHADER_PROFILES
+    }
+  };
+  function detectBrand(vendor, renderer) {
+    const text = (vendor + " " + renderer).toLowerCase();
+    if (/swiftshader|llvmpipe|softpipe/.test(text)) return "google";
+    if (/google inc\.\s*\(google(?: inc\.?)?\)/.test(text)) return "google";
+    if (/^\s*google\s*$/.test(String(vendor || "").toLowerCase())) return "google";
+    if (/^\s*apple\s*$/.test(String(vendor || "").toLowerCase())) return "apple";
+    if (/nvidia/.test(text)) return "nvidia";
+    if (/advanced micro devices|\bamd\b|radeon|\bati\b/.test(text)) return "amd";
+    if (/\bintel\b/.test(text)) return "intel";
+    if (/\bapple\b/.test(text)) return "apple";
+    if (/\bmicrosoft\b|basic render driver|\bwarp\b/.test(text)) return "microsoft";
+    return "unknown";
+  }
+  function makeVendor(nativeVendor, brand) {
+    const label = VENDOR_LABEL[brand];
+    if (!label) return nativeVendor;
+    const nativeText = String(nativeVendor || "");
+    const parenthetical = /\(([^()]*)\)\s*$/.exec(nativeText);
+    const brandText = parenthetical ? parenthetical[1] : nativeText;
+    if (brandText.toLowerCase().indexOf(label.toLowerCase()) !== -1) {
+      return nativeVendor;
+    }
+    const angle = /^(\s*[^(]+?)\s*\([^()]*\)\s*$/.exec(nativeVendor || "");
+    if (angle && /google/i.test(angle[1])) {
+      return angle[1].trim() + " (" + label + ")";
+    }
+    const plain = VENDOR_PLAIN[brand];
+    return plain || nativeVendor;
+  }
+  function normalizeModel(value) {
+    let text = String(value || "").trim();
+    const angle = /^ANGLE\s*\(\s*[^,]+,\s*([\s\S]+?)\s*,\s*[^,]+\)\s*$/i.exec(text);
+    if (angle) text = angle[1];
+    text = text.replace(/^ANGLE\s+Metal\s+Renderer:\s*/i, "");
+    text = text.replace(/\s+Direct3D(?:8|9|10|11|12)\b[\s\S]*$/i, "");
+    text = text.replace(/\s*\((?:radeonsi|nvidia-0x[0-9a-f]+)[^)]*\)\s*$/i, "");
+    text = text.replace(
+      /\s*\((?:KBL|CFL|SKL|IVB|TGL|ADL|RKL|JSL|EHL|HSW|BDW|ICL|DG1|MTL|ARL)\s+GT\d\)\s*$/i,
+      ""
+    );
+    text = text.replace(/^Mesa\s+/i, "");
+    const swiftshader = /SwiftShader Device \(([^)]+)\)/i.exec(text);
+    if (swiftshader) text = "SwiftShader Device " + swiftshader[1];
+    return text.replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  function selectIndex(key, label, count) {
+    if (count <= 0) return -1;
+    const digest = hmacSha256(key, label);
+    return readUint32BE(digest, 0) % count;
+  }
+  var probeFactories = /* @__PURE__ */ new WeakMap();
+  var probedRealms = /* @__PURE__ */ new WeakMap();
+  var state2 = null;
+  function sameBytes(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function configureGpuState(options2) {
+    const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
+    const platform = options2 && (options2.platform === "win" || options2.platform === "mac" || options2.platform === "linux") ? options2.platform : "linux";
+    const key = hmacSha256(seed, "fp-guard/gpu/selection-v1");
+    if (state2 && state2.platform === platform && sameBytes(state2.key, key)) return;
+    state2 = { key, platform, resolved: false, profile: null };
+  }
+  function gpuProfileFor(native) {
+    const current = state2;
+    if (!current) return null;
+    if (current.resolved) return current.profile;
+    if (!native || !Number.isFinite(native.maxTexture) || native.maxTexture <= 0) return null;
+    const text = [native.vendor, native.renderer, native.model || ""].join(" ");
+    const brand = detectBrand(native.vendor, text);
+    if (brand === "unknown") return null;
+    const models = (GPU_LIBRARY[current.platform] || {})[brand];
+    if (!models || !models.length) return null;
+    const nativeModel = normalizeModel(native.model || native.renderer);
+    const candidates = models.filter((entry) => entry.maxTexture === native.maxTexture && (!native.renderer || entry.renderer !== native.renderer) && normalizeModel(entry.model) !== nativeModel);
+    if (!candidates.length) return null;
+    const label = "gpu|" + current.platform + "|" + brand + "|" + native.maxTexture;
+    const index = selectIndex(current.key, label, candidates.length);
+    if (index < 0) return null;
+    const selected = candidates[index];
+    let vendor;
+    if (native.source === "webgpu" || !/[()]/.test(String(native.vendor || ""))) {
+      vendor = "Google Inc. (" + VENDOR_LABEL[brand] + ")";
+    } else {
+      vendor = makeVendor(native.vendor, brand);
+    }
+    const profile = {
+      brand,
+      vendor,
+      renderer: selected.renderer,
+      model: selected.model,
+      maxTexture: selected.maxTexture,
+      webgpu: webgpuIdentity(selected, brand)
+    };
+    current.profile = profile;
+    current.resolved = true;
+    return profile;
+  }
+  function currentGpuProfile() {
+    return state2 && state2.resolved ? state2.profile : null;
+  }
+  function architectureOf(model, brand) {
+    const name = model.toLowerCase();
+    if (brand === "nvidia") {
+      if (/rtx 40/.test(name)) return "ada";
+      if (/rtx 30/.test(name)) return "ampere";
+      if (/rtx 20|gtx 16/.test(name)) return "turing";
+      if (/gtx 10/.test(name)) return "pascal";
+      if (/gtx 9/.test(name)) return "maxwell";
+      if (/gtx 7/.test(name)) return "kepler";
+    } else if (brand === "amd") {
+      if (/rx 7|7\d{3}/.test(name)) return "rdna-3";
+      if (/rx 6/.test(name)) return "rdna-2";
+      if (/rx 5/.test(name)) return "rdna";
+      if (/rx 4|rx 580/.test(name)) return "gcn-4";
+      if (/hd 7|hd 7750|r7 360|r9 270/.test(name)) return "gcn-1";
+      if (/radeon pro/.test(name)) return "gcn-4";
+    } else if (brand === "intel") {
+      if (/arc/.test(name)) return "xe-hpg";
+      if (/iris.*xe|\(tm\) graphics|adl/.test(name)) return "gen-12lp";
+      if (/uhd|hd graphics 5/.test(name)) return "gen-9";
+      if (/hd graphics 4000|5000/.test(name)) return "gen-7";
+      if (/hd graphics 3000|2500/.test(name)) return "gen-6";
+    } else if (brand === "apple") {
+      const match = /m([1-4])/.exec(name);
+      if (match) return "apple-m" + match[1];
+    } else if (brand === "google") {
+      return "swiftshader";
+    }
+    return "";
+  }
+  function deviceOf(renderer) {
+    const match = /(0x[0-9a-f]{4,8})/i.exec(renderer);
+    return match ? match[1].toLowerCase() : "";
+  }
+  function webgpuIdentity(entry, brand) {
+    const vendorMap = {
+      nvidia: "nvidia",
+      amd: "amd",
+      intel: "intel",
+      apple: "apple",
+      google: "google",
+      microsoft: "microsoft",
+      unknown: ""
+    };
+    return {
+      vendor: vendorMap[brand],
+      architecture: architectureOf(entry.model, brand),
+      device: deviceOf(entry.renderer),
+      description: entry.model
+    };
+  }
+  function prepareGpuProbe(G) {
+    if (!G || probeFactories.has(G)) return;
+    try {
+      const proto = G.WebGL2RenderingContext && G.WebGL2RenderingContext.prototype || G.WebGLRenderingContext && G.WebGLRenderingContext.prototype;
+      if (!proto || typeof proto.getParameter !== "function" || typeof proto.getExtension !== "function") return;
+      probeFactories.set(G, {
+        create: G.document && typeof G.document.createElement === "function" ? G.document.createElement.bind(G.document) : void 0,
+        Offscreen: G.OffscreenCanvas,
+        getParameter: proto.getParameter,
+        getExtension: proto.getExtension
+      });
+    } catch (e) {
+    }
+  }
+  function probeNativeGpu(G) {
+    if (probedRealms.has(G)) return probedRealms.get(G) || null;
+    let result = null;
+    try {
+      const factory = probeFactories.get(G);
+      if (factory) {
+        let canvas = null;
+        try {
+          if (factory.Offscreen) canvas = new factory.Offscreen(1, 1);
+          else if (factory.create) canvas = factory.create("canvas");
+        } catch (e) {
+        }
+        if (canvas) {
+          canvas.width = 1;
+          canvas.height = 1;
+          let gl = null;
+          try {
+            gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+          } catch (e) {
+          }
+          if (gl) {
+            try {
+              const ext = Reflect.apply(factory.getExtension, gl, ["WEBGL_debug_renderer_info"]);
+              if (ext) {
+                const vendor = Reflect.apply(factory.getParameter, gl, [37445]);
+                const renderer = Reflect.apply(factory.getParameter, gl, [37446]);
+                const maxTexture = Reflect.apply(factory.getParameter, gl, [3379]);
+                if (typeof vendor === "string" && vendor && typeof renderer === "string" && renderer && typeof maxTexture === "number" && maxTexture > 0) {
+                  result = { vendor, renderer, maxTexture, source: "webgl" };
+                }
+              }
+            } catch (e) {
+            }
+            try {
+              const lose = Reflect.apply(factory.getExtension, gl, ["WEBGL_lose_context"]);
+              if (lose) lose.loseContext();
+            } catch (e) {
+            }
+          }
+        }
+      }
+    } catch (e) {
+    }
+    probedRealms.set(G, result);
+    return result;
+  }
+  function gpuInfoFromWebGPU(adapterInfo, limits) {
+    try {
+      const vendor = String(adapterInfo && adapterInfo.vendor || "");
+      const description = String(adapterInfo && adapterInfo.description || "");
+      const architecture = String(adapterInfo && adapterInfo.architecture || "");
+      const device = String(adapterInfo && adapterInfo.device || "");
+      const renderer = [description, architecture, device].filter(Boolean).join(" ");
+      if (!vendor && !renderer) return null;
+      let maxTexture = Number(limits && limits.maxTextureDimension2D);
+      if (!Number.isFinite(maxTexture) || maxTexture <= 0) maxTexture = 16384;
+      if (maxTexture > 16384) maxTexture = 32768;
+      else if (maxTexture > 8192 && maxTexture < 16384) maxTexture = 8192;
+      else if (maxTexture <= 8192) maxTexture = 8192;
+      return { vendor, renderer, model: renderer, maxTexture, source: "webgpu" };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // src/locale.ts
+  var installedRealms5 = /* @__PURE__ */ new WeakSet();
+  var DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MONTH_NAMES = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec"
+  ];
+  function installLocaleProtection(realm, profile) {
+    if (!realm || installedRealms5.has(realm)) return;
+    if (!profile || !profile.timeZone || !Array.isArray(profile.languages) || !profile.languages.length) {
+      return;
+    }
+    try {
+      install5(realm, profile);
+      installedRealms5.add(realm);
+    } catch (e) {
+    }
+  }
+  function install5(G, profile) {
+    const NativeDate = G.Date;
+    const NativeIntl = G.Intl;
+    if (typeof NativeDate !== "function" || !NativeIntl) return;
+    const NativeDTF = NativeIntl.DateTimeFormat;
+    if (typeof NativeDTF !== "function") return;
+    const timeZone = profile.timeZone;
+    const languages = profile.languages.slice();
+    const defaultLocale = languages[0] || "en-US";
+    let timeValidator = false;
+    try {
+      new NativeDTF("en-US", { timeZone }).format(0);
+      timeValidator = true;
+    } catch (e) {
+    }
+    if (!timeValidator) return;
+    const partsFormatter = new NativeDTF("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit"
+    });
+    const nameFormatter = new NativeDTF("en-US", { timeZone, timeZoneName: "long" });
+    let cachedMs = NaN;
+    let cachedParts = null;
+    function partsOf(ms) {
+      if (!Number.isFinite(ms)) return null;
+      if (ms === cachedMs && cachedParts) return cachedParts;
+      const values = {};
+      const date = new NativeDate(ms);
+      for (const part of partsFormatter.formatToParts(date)) {
+        if (part.type !== "literal") values[part.type] = part.value;
+      }
+      const hour = Number(values.hour) % 24;
+      const parts = {
+        year: Number(values.year),
+        month: Number(values.month),
+        day: Number(values.day),
+        hour,
+        minute: Number(values.minute),
+        second: Number(values.second),
+        ms: (ms % 1e3 + 1e3) % 1e3
+      };
+      if (!Number.isFinite(parts.year) || !Number.isFinite(parts.month) || !Number.isFinite(parts.day) || !Number.isFinite(parts.hour)) {
+        return null;
+      }
+      cachedMs = ms;
+      cachedParts = parts;
+      return parts;
+    }
+    function offsetMs(ms) {
+      const whole = Math.floor(ms / 1e3) * 1e3;
+      const parts = partsOf(whole);
+      if (!parts) return 0;
+      return NativeDate.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second
+      ) - whole;
+    }
+    function localToUtcMs(parts) {
+      const guess = NativeDate.UTC(
+        parts.year,
+        parts.month - 1,
+        parts.day,
+        parts.hour,
+        parts.minute,
+        parts.second,
+        parts.ms
+      );
+      if (!Number.isFinite(guess)) return NaN;
+      let stamp = guess - offsetMs(guess);
+      const secondOffset = offsetMs(stamp);
+      if (secondOffset !== offsetMs(guess)) stamp = guess - secondOffset;
+      return stamp;
+    }
+    function parseLocalString(value) {
+      const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
+      if (!match) return null;
+      const ms = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
+      return localToUtcMs({
+        year: Number(match[1]),
+        month: Number(match[2]),
+        day: Number(match[3]),
+        hour: Number(match[4]),
+        minute: Number(match[5]),
+        second: Number(match[6] || 0),
+        ms
+      });
+    }
+    function offsetString(offset) {
+      const minutes = Math.round(offset / 6e4);
+      const sign = minutes >= 0 ? "+" : "-";
+      const abs = Math.abs(minutes);
+      return "GMT" + sign + String(Math.floor(abs / 60)).padStart(2, "0") + String(abs % 60).padStart(2, "0");
+    }
+    function longTimeZoneName(ms) {
+      try {
+        const parts = nameFormatter.formatToParts(new NativeDate(ms));
+        const found = parts.find((part) => part.type === "timeZoneName");
+        return found ? found.value : "";
+      } catch (e) {
+        return "";
+      }
+    }
+    function dateString(ms) {
+      const p = partsOf(ms);
+      if (!p) return "Invalid Date";
+      return DAY_NAMES[weekday(p)] + " " + MONTH_NAMES[p.month - 1] + " " + String(p.day).padStart(2, "0") + " " + String(p.year).padStart(4, "0");
+    }
+    function timeString(ms) {
+      const p = partsOf(ms);
+      if (!p) return "Invalid Date";
+      return String(p.hour).padStart(2, "0") + ":" + String(p.minute).padStart(2, "0") + ":" + String(p.second).padStart(2, "0") + " " + offsetString(offsetMs(ms)) + " (" + longTimeZoneName(ms) + ")";
+    }
+    function fullDateString(ms) {
+      const p = partsOf(ms);
+      if (!p) return "Invalid Date";
+      return dateString(ms) + " " + timeString(ms);
+    }
+    function weekday(parts) {
+      return new NativeDate(NativeDate.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+    }
+    function currentParts(ms) {
+      if (Number.isFinite(ms)) {
+        const p = partsOf(ms);
+        if (p) return { ...p };
+      }
+      return { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0, ms: 0 };
+    }
+    const proto = NativeDate.prototype;
+    const nativeGetTime = proto.getTime;
+    const nativeSetTime = proto.setTime;
+    function timeOf(receiver) {
+      return Reflect.apply(nativeGetTime, receiver, []);
+    }
+    function setLocal(receiver, parts) {
+      const ms = localToUtcMs(parts);
+      Reflect.apply(nativeSetTime, receiver, [ms]);
+      return ms;
+    }
+    function toNumber(value) {
+      return value === void 0 ? NaN : Number(value);
+    }
+    function replaceMethod2(owner, name, fn) {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(owner, name);
+        if (desc && desc.configurable === false) return;
+        Object.defineProperty(owner, name, {
+          configurable: true,
+          writable: true,
+          enumerable: desc ? desc.enumerable : false,
+          value: fn
+        });
+      } catch (e) {
+      }
+    }
+    const getters = {
+      getFullYear: (p) => p.year,
+      getMonth: (p) => p.month - 1,
+      getDate: (p) => p.day,
+      getDay: (p) => weekday(p),
+      getHours: (p) => p.hour,
+      getMinutes: (p) => p.minute,
+      getSeconds: (p) => p.second,
+      getMilliseconds: (p) => p.ms
+    };
+    for (const [name, reader] of Object.entries(getters)) {
+      replaceMethod2(proto, name, function() {
+        const ms = timeOf(this);
+        const p = partsOf(ms);
+        return p ? reader(p, ms) : NaN;
+      });
+    }
+    replaceMethod2(proto, "getYear", function() {
+      const ms = timeOf(this);
+      const p = partsOf(ms);
+      return p ? p.year - 1900 : NaN;
+    });
+    replaceMethod2(proto, "getTimezoneOffset", function() {
+      const ms = timeOf(this);
+      if (!Number.isFinite(ms)) return NaN;
+      return -Math.round(offsetMs(ms) / 6e4);
+    });
+    replaceMethod2(proto, "setFullYear", function(year, month, day) {
+      const p = currentParts(timeOf(this));
+      p.year = toNumber(year);
+      if (month !== void 0) p.month = toNumber(month) + 1;
+      if (day !== void 0) p.day = toNumber(day);
+      if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) {
+        Reflect.apply(nativeSetTime, this, [NaN]);
+        return NaN;
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setYear", function(year) {
+      let value = Number(year);
+      if (Number.isFinite(value)) {
+        if (0 <= value && value <= 99) value += 1900;
+        else if (1900 <= value && value <= 1999) value -= 1900;
+      }
+      return proto.setFullYear.call(this, value);
+    });
+    replaceMethod2(proto, "setMonth", function(month, day) {
+      const p = currentParts(timeOf(this));
+      p.month = toNumber(month) + 1;
+      if (day !== void 0) p.day = toNumber(day);
+      if (!Number.isFinite(p.month) || !Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setDate", function(day) {
+      const p = currentParts(timeOf(this));
+      p.day = toNumber(day);
+      if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setHours", function(hour, minute, second, ms) {
+      const p = currentParts(timeOf(this));
+      p.hour = toNumber(hour);
+      if (minute !== void 0) p.minute = toNumber(minute);
+      if (second !== void 0) p.second = toNumber(second);
+      if (ms !== void 0) p.ms = toNumber(ms);
+      if (![p.hour, p.minute, p.second, p.ms].every(Number.isFinite)) {
+        return Reflect.apply(nativeSetTime, this, [NaN]);
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setMinutes", function(minute, second, ms) {
+      const p = currentParts(timeOf(this));
+      p.minute = toNumber(minute);
+      if (second !== void 0) p.second = toNumber(second);
+      if (ms !== void 0) p.ms = toNumber(ms);
+      if (![p.minute, p.second, p.ms].every(Number.isFinite)) {
+        return Reflect.apply(nativeSetTime, this, [NaN]);
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setSeconds", function(second, ms) {
+      const p = currentParts(timeOf(this));
+      p.second = toNumber(second);
+      if (ms !== void 0) p.ms = toNumber(ms);
+      if (![p.second, p.ms].every(Number.isFinite)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "setMilliseconds", function(ms) {
+      const p = currentParts(timeOf(this));
+      p.ms = toNumber(ms);
+      if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod2(proto, "toString", function() {
+      return fullDateString(timeOf(this));
+    });
+    replaceMethod2(proto, "toDateString", function() {
+      return dateString(timeOf(this));
+    });
+    replaceMethod2(proto, "toTimeString", function() {
+      return timeString(timeOf(this));
+    });
+    function localeFormat(thisArg, args, kind) {
+      const ms = timeOf(thisArg);
+      if (!Number.isFinite(ms)) return "Invalid Date";
+      let locales = args[0];
+      if (locales === void 0 || locales === null) locales = defaultLocale;
+      let options2 = args[1];
+      if (options2 === void 0 || options2 === null || typeof options2 !== "object") {
+        options2 = kind === "date" ? { year: "numeric", month: "numeric", day: "numeric" } : kind === "time" ? { hour: "numeric", minute: "numeric", second: "numeric" } : {
+          year: "numeric",
+          month: "numeric",
+          day: "numeric",
+          hour: "numeric",
+          minute: "numeric",
+          second: "numeric"
+        };
+      } else {
+        options2 = { ...options2 };
+      }
+      if (options2.timeZone === void 0) options2.timeZone = timeZone;
+      try {
+        return new NativeDTF(locales, options2).format(new NativeDate(ms));
+      } catch (e) {
+        return Reflect.apply(NativeDate.prototype.toString, thisArg, []);
+      }
+    }
+    replaceMethod2(proto, "toLocaleString", function(...args) {
+      return localeFormat(this, args, "datetime");
+    });
+    replaceMethod2(proto, "toLocaleDateString", function(...args) {
+      return localeFormat(this, args, "date");
+    });
+    replaceMethod2(proto, "toLocaleTimeString", function(...args) {
+      return localeFormat(this, args, "time");
+    });
+    const nativeParse = NativeDate.parse;
+    replaceMethod2(NativeDate, "parse", function(value) {
+      const text = String(value);
+      const local = parseLocalString(text);
+      return local === null ? Reflect.apply(nativeParse, NativeDate, [text]) : local;
+    });
+    function buildDate(args) {
+      if (args.length === 0) return new NativeDate();
+      if (args.length === 1) {
+        const value = args[0];
+        if (typeof value === "string") {
+          const parsed = parseLocalString(value);
+          return new NativeDate(parsed === null ? value : parsed);
+        }
+        return new NativeDate(value);
+      }
+      const values = args.map((value) => Number(value));
+      while (values.length < 7) values.push(0);
+      if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
+      return new NativeDate(localToUtcMs({
+        year: values[0],
+        month: values[1] + 1,
+        day: values[2],
+        hour: values[3],
+        minute: values[4],
+        second: values[5],
+        ms: values[6]
+      }));
+    }
+    const DateProxy = new Proxy(NativeDate, {
+      construct(target, args, newTarget) {
+        const value = buildDate(args);
+        if (newTarget && newTarget !== DateProxy && newTarget !== target) {
+          return Reflect.construct(target, [value.getTime()], newTarget);
+        }
+        return value;
+      },
+      apply() {
+        return fullDateString(NativeDate.now());
+      }
+    });
+    try {
+      Object.defineProperty(NativeDate.prototype, "constructor", {
+        configurable: true,
+        writable: true,
+        value: DateProxy
+      });
+    } catch (e) {
+    }
+    try {
+      Object.defineProperty(G, "Date", {
+        configurable: true,
+        writable: true,
+        value: DateProxy
+      });
+    } catch (e) {
+    }
+    function patchDTFArgs(args) {
+      const locales = args[0];
+      let options2 = args[1];
+      if (options2 === void 0 || options2 === null || typeof options2 !== "object") options2 = {};
+      else options2 = { ...options2 };
+      if (options2.timeZone === void 0) options2.timeZone = timeZone;
+      return [
+        locales === void 0 || locales === null ? defaultLocale : locales,
+        options2
+      ];
+    }
+    const DTFProxy = new Proxy(NativeDTF, {
+      construct(target, args, newTarget) {
+        return Reflect.construct(target, patchDTFArgs(args), newTarget === DTFProxy ? target : newTarget);
+      },
+      apply(target, thisArg, args) {
+        return Reflect.apply(target, thisArg, patchDTFArgs(args));
+      }
+    });
+    try {
+      Object.defineProperty(NativeIntl, "DateTimeFormat", {
+        configurable: true,
+        writable: true,
+        value: DTFProxy
+      });
+    } catch (e) {
+    }
+    const localeConstructors = [
+      "NumberFormat",
+      "Collator",
+      "PluralRules",
+      "RelativeTimeFormat",
+      "ListFormat",
+      "DisplayNames",
+      "Segmenter"
+    ];
+    for (const name of localeConstructors) {
+      const Native = NativeIntl[name];
+      if (typeof Native !== "function") continue;
+      let Wrapped;
+      const argsWithLocale = (args) => {
+        const copy = [...args];
+        if (copy[0] === void 0 || copy[0] === null) copy[0] = defaultLocale;
+        return copy;
+      };
+      Wrapped = new Proxy(Native, {
+        construct(target, args, newTarget) {
+          return Reflect.construct(
+            target,
+            argsWithLocale(args),
+            newTarget === Wrapped ? target : newTarget
+          );
+        },
+        apply(target, thisArg, args) {
+          return Reflect.apply(target, thisArg, argsWithLocale(args));
+        }
+      });
+      try {
+        Object.defineProperty(NativeIntl, name, {
+          configurable: true,
+          writable: true,
+          value: Wrapped
+        });
+      } catch (e) {
+      }
+    }
+    function patchProtoMethod(owner, name) {
+      if (!owner || typeof owner[name] !== "function") return;
+      const native = owner[name];
+      replaceMethod2(owner, name, function(...args) {
+        if (args[0] === void 0 || args[0] === null) args[0] = defaultLocale;
+        return Reflect.apply(native, this, args);
+      });
+    }
+    patchProtoMethod(G.Number && G.Number.prototype, "toLocaleString");
+    patchProtoMethod(G.BigInt && G.BigInt.prototype, "toLocaleString");
+    patchProtoMethod(G.String && G.String.prototype, "localeCompare");
+    const navProto = G.Navigator && G.Navigator.prototype;
+    if (navProto) {
+      try {
+        const languageDesc = Object.getOwnPropertyDescriptor(navProto, "language");
+        if (!languageDesc || languageDesc.configurable !== false) {
+          Object.defineProperty(navProto, "language", {
+            configurable: true,
+            enumerable: languageDesc ? languageDesc.enumerable : true,
+            get() {
+              return languages[0];
+            }
+          });
+        }
+      } catch (e) {
+      }
+      try {
+        const languagesDesc = Object.getOwnPropertyDescriptor(navProto, "languages");
+        if (!languagesDesc || languagesDesc.configurable !== false) {
+          Object.defineProperty(navProto, "languages", {
+            configurable: true,
+            enumerable: languagesDesc ? languagesDesc.enumerable : true,
+            get() {
+              return languages.slice();
+            }
+          });
+        }
+      } catch (e) {
+      }
+    }
+  }
+
   // src/session.ts
   var SESSION_KEY_LEN = 32;
   var SITE_HKDF_SALT = "fpguard-site-v1";
@@ -1735,13 +3273,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       fonts: hmacSha256(siteKey, "fonts")
     };
   }
-  function detectPlatform() {
+  function detectPlatform(win) {
     let platform = "";
     let userAgent = "";
     try {
-      if (typeof navigator !== "undefined") {
-        platform = String(navigator.platform || "");
-        userAgent = String(navigator.userAgent || "");
+      const nav = win && win.navigator ? win.navigator : typeof navigator !== "undefined" ? navigator : null;
+      if (nav) {
+        platform = String(nav.platform || "");
+        userAgent = String(nav.userAgent || "");
       }
     } catch (e) {
     }
@@ -2212,8 +3751,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       return "";
     }
   }
-  function topLevelHost(window) {
-    const { location: location2, document: document2 } = window;
+  function topLevelHost(win) {
+    const { location: location2, document: document2 } = win;
     try {
       const ancestors = location2.ancestorOrigins;
       if (ancestors && ancestors.length > 0) {
@@ -2223,21 +3762,21 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     } catch (e) {
     }
     try {
-      if (window.top && window.top !== window) {
-        const host = hostnameFromUrl(window.top.location.origin);
+      if (win.top && win.top !== win) {
+        const host = hostnameFromUrl(win.top.location.origin);
         if (host) return host;
       }
     } catch (e) {
     }
     try {
-      if (window.parent && window.parent !== window) {
-        const host = hostnameFromUrl(window.parent.location.origin);
+      if (win.parent && win.parent !== win) {
+        const host = hostnameFromUrl(win.parent.location.origin);
         if (host) return host;
       }
     } catch (e) {
     }
     try {
-      if (window.top === window) {
+      if (win.top === win) {
         const origin = location2.origin;
         if (origin && origin !== "null") {
           const host = hostnameFromUrl(origin);
@@ -2277,8 +3816,303 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     return host || FALLBACK_SITE_ID;
   }
-  function getTopLevelSiteId() {
-    return siteIdFromHost(topLevelHost(unsafeWindow));
+  function getTopLevelSiteId(win) {
+    const target = win || (typeof window !== "undefined" ? window : globalThis);
+    return siteIdFromHost(topLevelHost(target));
+  }
+  function getOwnSiteId(win) {
+    const target = win || (typeof window !== "undefined" ? window : globalThis);
+    try {
+      const loc = target.location;
+      const host = hostnameFromUrl(loc && loc.origin) || normalizeHost(loc && loc.hostname || "");
+      return siteIdFromHost(host);
+    } catch (e) {
+      return FALLBACK_SITE_ID;
+    }
+  }
+
+  // src/third-party-cookies.ts
+  var installedRealms6 = /* @__PURE__ */ new WeakSet();
+  function installThirdPartyCookieGuard(realm, thirdParty) {
+    if (!realm || !thirdParty || installedRealms6.has(realm)) return;
+    try {
+      install6(realm);
+      installedRealms6.add(realm);
+    } catch (e) {
+    }
+  }
+  function install6(G) {
+    const Doc = G.Document;
+    if (Doc && Doc.prototype) {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(Doc.prototype, "cookie");
+        if (!desc || desc.configurable !== false) {
+          Object.defineProperty(Doc.prototype, "cookie", {
+            configurable: true,
+            enumerable: desc ? desc.enumerable : true,
+            get() {
+              return "";
+            },
+            set(_value) {
+            }
+          });
+        }
+      } catch (e) {
+      }
+    }
+    const Store = G.CookieStore;
+    const PromiseCtor = G.Promise;
+    if (Store && Store.prototype) {
+      const resolvedNull = () => PromiseCtor ? PromiseCtor.resolve(null) : Promise.resolve(null);
+      const resolvedEmpty = () => PromiseCtor ? PromiseCtor.resolve([]) : Promise.resolve([]);
+      const resolvedVoid = () => PromiseCtor ? PromiseCtor.resolve() : Promise.resolve();
+      const replace = (name, fn) => {
+        try {
+          if (typeof Store.prototype[name] !== "function") return;
+          const desc = Object.getOwnPropertyDescriptor(Store.prototype, name);
+          if (desc && desc.configurable === false) return;
+          Object.defineProperty(Store.prototype, name, {
+            configurable: true,
+            writable: true,
+            enumerable: desc ? desc.enumerable : false,
+            value: fn
+          });
+        } catch (e) {
+        }
+      };
+      replace("get", function() {
+        return resolvedNull();
+      });
+      replace("getAll", function() {
+        return resolvedEmpty();
+      });
+      replace("set", function() {
+        return resolvedVoid();
+      });
+      replace("delete", function() {
+        return resolvedVoid();
+      });
+    }
+  }
+
+  // src/ua.ts
+  var UA_PRESETS = [
+    {
+      id: "native",
+      label: "\u8DDF\u968F\u539F\u751F",
+      platform: null,
+      platformName: "",
+      platformToken: "",
+      platformVersion: "",
+      osToken: ""
+    },
+    {
+      id: "win",
+      label: "Chrome / Windows",
+      platform: "win",
+      platformName: "Windows",
+      platformToken: "Win32",
+      platformVersion: "10.0.0",
+      osToken: "Windows NT 10.0; Win64; x64"
+    },
+    {
+      id: "mac",
+      label: "Chrome / macOS",
+      platform: "mac",
+      platformName: "macOS",
+      platformToken: "MacIntel",
+      platformVersion: "15.0.0",
+      osToken: "Macintosh; Intel Mac OS X 10_15_7"
+    },
+    {
+      id: "linux",
+      label: "Chrome / Linux",
+      platform: "linux",
+      platformName: "Linux",
+      platformToken: "Linux x86_64",
+      platformVersion: "6.8.0",
+      osToken: "X11; Linux x86_64"
+    }
+  ];
+  function normalizeUAPreset(value) {
+    return value === "win" || value === "mac" || value === "linux" ? value : "native";
+  }
+  function presetPlatform(value) {
+    const id = normalizeUAPreset(value);
+    const preset = UA_PRESETS.find((item) => item.id === id);
+    return preset ? preset.platform : null;
+  }
+  function browserMajor(userAgent) {
+    const match = /(?:HeadlessChrome|Chrome|Chromium)\/(\d+)/.exec(String(userAgent || ""));
+    return match ? match[1] : null;
+  }
+  function buildUAPreset(id, nativeUA2) {
+    const preset = UA_PRESETS.find((item) => item.id === normalizeUAPreset(id));
+    if (!preset || !preset.platform) return null;
+    const major = browserMajor(nativeUA2);
+    if (!major) return null;
+    const version = major + ".0.0.0";
+    const userAgent = "Mozilla/5.0 (" + preset.osToken + ") AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + version + " Safari/537.36";
+    return {
+      id: preset.id,
+      userAgent,
+      appVersion: userAgent.replace(/^Mozilla\//, ""),
+      platform: preset.platformToken,
+      platformName: preset.platformName,
+      platformVersion: preset.platformVersion,
+      major
+    };
+  }
+  function defineGetter(owner, prop, getter) {
+    if (!owner) return;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, prop);
+      if (desc && desc.configurable === false) return;
+      Object.defineProperty(owner, prop, {
+        configurable: true,
+        enumerable: desc ? desc.enumerable : true,
+        get: getter
+      });
+    } catch (e) {
+    }
+  }
+  function normalizeBrands(raw, built) {
+    const list = [];
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        if (!item || typeof item.brand !== "string") continue;
+        list.push({ brand: item.brand, version: String(item.version || "") });
+      }
+    }
+    for (const name of ["Chromium", "Google Chrome"]) {
+      const found = list.find((item) => item.brand === name);
+      if (found) found.version = built.major;
+      else list.push({ brand: name, version: built.major });
+    }
+    return list;
+  }
+  function syntheticUAData(built) {
+    const brands = normalizeBrands([], built);
+    return {
+      brands,
+      mobile: false,
+      platform: built.platformName,
+      getHighEntropyValues(hints) {
+        const values = {
+          brands,
+          mobile: false,
+          platform: built.platformName
+        };
+        const list = Array.isArray(hints) ? hints : [];
+        if (list.includes("platformVersion")) values.platformVersion = built.platformVersion;
+        if (list.includes("architecture")) values.architecture = "x86";
+        if (list.includes("bitness")) values.bitness = "64";
+        if (list.includes("model")) values.model = "";
+        if (list.includes("uaFullVersion")) values.uaFullVersion = built.major + ".0.0.0";
+        if (list.includes("fullVersionList")) {
+          values.fullVersionList = brands.map((item) => ({
+            brand: item.brand,
+            version: item.version + ".0.0.0"
+          }));
+        }
+        if (list.includes("wow64")) values.wow64 = false;
+        return Promise.resolve(values);
+      },
+      toJSON() {
+        return { brands, mobile: false, platform: built.platformName };
+      }
+    };
+  }
+  function wrapUAData(orig, built) {
+    if (!orig || typeof orig !== "object") return syntheticUAData(built);
+    return new Proxy(orig, {
+      get(target, prop) {
+        if (prop === "platform") return built.platformName;
+        if (prop === "mobile") return false;
+        if (prop === "brands") return normalizeBrands(Reflect.get(target, "brands", target), built);
+        if (prop === "getHighEntropyValues") {
+          return function(hints) {
+            let pending;
+            try {
+              pending = typeof target.getHighEntropyValues === "function" ? target.getHighEntropyValues(hints) : Promise.resolve({});
+            } catch (e) {
+              pending = Promise.resolve({});
+            }
+            return Promise.resolve(pending).then((values) => {
+              const out = { ...values || {} };
+              out.brands = normalizeBrands(out.brands, built);
+              out.platform = built.platformName;
+              if (Array.isArray(out.fullVersionList)) {
+                const names = new Set(out.fullVersionList.map((item) => item && item.brand));
+                for (const name of ["Chromium", "Google Chrome"]) {
+                  if (!names.has(name)) out.fullVersionList.push({ brand: name, version: built.major + ".0.0.0" });
+                }
+              }
+              const list = Array.isArray(hints) ? hints : [];
+              if (list.includes("platformVersion") || "platformVersion" in out) {
+                out.platformVersion = built.platformVersion;
+              }
+              if (list.includes("architecture") || "architecture" in out) {
+                out.architecture = "x86";
+              }
+              if (list.includes("bitness") || "bitness" in out) out.bitness = "64";
+              if (list.includes("model") || "model" in out) out.model = "";
+              if (list.includes("wow64") || "wow64" in out) out.wow64 = false;
+              return out;
+            });
+          };
+        }
+        if (prop === "toJSON") {
+          return function() {
+            return {
+              brands: normalizeBrands(Reflect.get(target, "brands", target), built),
+              mobile: false,
+              platform: built.platformName
+            };
+          };
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+    });
+  }
+  function installUA(G, presetId) {
+    try {
+      const nav = G && G.navigator;
+      if (!nav) return null;
+      const built = buildUAPreset(presetId, nav.userAgent);
+      if (!built) return null;
+      const proto = G.Navigator && G.Navigator.prototype;
+      defineGetter(proto, "userAgent", () => built.userAgent);
+      defineGetter(proto, "appVersion", () => built.appVersion);
+      defineGetter(proto, "platform", () => built.platform);
+      defineGetter(proto, "vendor", () => "Google Inc.");
+      let nativeGetter = null;
+      try {
+        const desc = proto && Object.getOwnPropertyDescriptor(proto, "userAgentData");
+        if (desc && typeof desc.get === "function") nativeGetter = desc.get;
+      } catch (e) {
+      }
+      const cache = /* @__PURE__ */ new WeakMap();
+      defineGetter(proto, "userAgentData", function() {
+        let orig = null;
+        try {
+          if (nativeGetter) orig = nativeGetter.call(this);
+          else if (nav.userAgentData) orig = nav.userAgentData;
+        } catch (e) {
+        }
+        if (!orig || typeof orig !== "object") return syntheticUAData(built);
+        let wrapped = cache.get(orig);
+        if (!wrapped) {
+          wrapped = wrapUAData(orig, built);
+          cache.set(orig, wrapped);
+        }
+        return wrapped;
+      });
+      return built;
+    } catch (e) {
+      return null;
+    }
   }
 
   // src/webgl.ts
@@ -2286,343 +4120,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   var GL_UNMASKED_RENDERER = 37446;
   var GL_MAX_TEXTURE_SIZE = 3379;
   var DEBUG_EXTENSION = "WEBGL_debug_renderer_info";
-  var VENDOR_LABEL = {
-    nvidia: "NVIDIA",
-    amd: "AMD",
-    intel: "Intel",
-    apple: "Apple",
-    google: "Google",
-    microsoft: "Microsoft",
-    unknown: ""
-  };
-  var VENDOR_PLAIN = {
-    nvidia: "NVIDIA Corporation",
-    amd: "AMD",
-    intel: "Intel Inc.",
-    apple: "Apple Inc.",
-    google: "Google Inc.",
-    microsoft: "Microsoft Corporation",
-    unknown: ""
-  };
-  function gpu(model, renderer, maxTexture) {
-    return { model, renderer, maxTexture };
-  }
-  var SWIFTSHADER_SUBZERO = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM8 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 8.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM9 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 9.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM10 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM10_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM12 = "ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM12_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
-  function swiftshaderModels(maxTexture) {
-    return [
-      gpu("SwiftShader Device (Subzero)", SWIFTSHADER_SUBZERO, maxTexture),
-      gpu("SwiftShader Device (LLVM 8.0.0)", SWIFTSHADER_LLVM8, maxTexture),
-      gpu("SwiftShader Device (LLVM 9.0.0)", SWIFTSHADER_LLVM9, maxTexture),
-      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10, maxTexture),
-      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10_VK13, maxTexture),
-      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12, maxTexture),
-      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12_VK13, maxTexture)
-    ];
-  }
-  var SWIFTSHADER_PROFILES = [
-    ...swiftshaderModels(8192),
-    ...swiftshaderModels(16384)
-  ];
-  var GPU_LIBRARY = {
-    win: {
-      nvidia: [
-        gpu("NVIDIA GeForce RTX 4090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 4080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 4070 Ti", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3070", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 2060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1660 SUPER", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1080 Ti", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1060 6GB", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 6GB Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1650", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 760", "ANGLE (NVIDIA, NVIDIA GeForce GTX 760 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("NVIDIA GeForce GTX 670", "ANGLE (NVIDIA, NVIDIA GeForce GTX 670 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("NVIDIA GeForce GTX 660", "ANGLE (NVIDIA, NVIDIA GeForce GTX 660 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      amd: [
-        gpu("AMD Radeon RX 7900 XTX", "ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 7800 XT", "ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 7600", "ANGLE (AMD, AMD Radeon RX 7600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6900 XT", "ANGLE (AMD, AMD Radeon RX 6900 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6800 XT", "ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6700 XT", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6600", "ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 5700 XT", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 580", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 480", "ANGLE (AMD, AMD Radeon RX 480 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon HD 7850", "ANGLE (AMD, AMD Radeon HD 7850 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("AMD Radeon HD 7770", "ANGLE (AMD, AMD Radeon HD 7770 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("AMD Radeon R7 360", "ANGLE (AMD, AMD Radeon R7 360 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      intel: [
-        gpu("Intel(R) UHD Graphics 630", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) UHD Graphics 620", "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) Iris(R) Xe Graphics", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) Arc(TM) A770 Graphics", "ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) HD Graphics 530", "ANGLE (Intel, Intel(R) HD Graphics 530 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("Intel(R) HD Graphics 3000", "ANGLE (Intel, Intel(R) HD Graphics 3000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("Intel(R) HD Graphics 2500", "ANGLE (Intel, Intel(R) HD Graphics 2500 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      google: SWIFTSHADER_PROFILES,
-      microsoft: [
-        gpu(
-          "Microsoft Basic Render Driver",
-          "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
-          16384
-        )
-      ]
-    },
-    mac: {
-      apple: [
-        gpu("Apple M1", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)", 16384),
-        gpu("Apple M1 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)", 16384),
-        gpu("Apple M1 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)", 16384),
-        gpu("Apple M1 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Ultra, Unspecified Version)", 16384),
-        gpu("Apple M2", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)", 16384),
-        gpu("Apple M2 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)", 16384),
-        gpu("Apple M2 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)", 16384),
-        gpu("Apple M2 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Ultra, Unspecified Version)", 16384),
-        gpu("Apple M3", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)", 16384),
-        gpu("Apple M3 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)", 16384),
-        gpu("Apple M3 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)", 16384),
-        gpu("Apple M4", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)", 16384),
-        gpu("Apple M4 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)", 16384),
-        gpu("Apple M4 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)", 16384)
-      ],
-      intel: [
-        gpu("Intel(R) Iris(TM) Plus Graphics 640", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 640, OpenGL 4.1)", 16384),
-        gpu("Intel(R) Iris(TM) Plus Graphics 655", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 655, OpenGL 4.1)", 16384),
-        gpu("Intel(R) Iris(TM) Pro Graphics 580", "ANGLE (Intel, Intel(R) Iris(TM) Pro Graphics 580, OpenGL 4.1)", 16384),
-        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000, OpenGL 4.1)", 8192),
-        gpu("Intel(R) HD Graphics 5000", "ANGLE (Intel, Intel(R) HD Graphics 5000, OpenGL 4.1)", 8192),
-        gpu("Intel(R) Iris(TM) Graphics 5100", "ANGLE (Intel, Intel(R) Iris(TM) Graphics 5100, OpenGL 4.1)", 8192)
-      ],
-      amd: [
-        gpu("AMD Radeon Pro 5500M", "ANGLE (AMD, AMD Radeon Pro 5500M, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 5600M", "ANGLE (AMD, AMD Radeon Pro 5600M, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 5700 XT", "ANGLE (AMD, AMD Radeon Pro 5700 XT, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro Vega 20", "ANGLE (AMD, AMD Radeon Pro Vega 20, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 450", "ANGLE (AMD, AMD Radeon Pro 450, OpenGL 4.1)", 8192),
-        gpu("AMD Radeon Pro 455", "ANGLE (AMD, AMD Radeon Pro 455, OpenGL 4.1)", 8192),
-        gpu("AMD Radeon Pro 460", "ANGLE (AMD, AMD Radeon Pro 460, OpenGL 4.1)", 8192)
-      ],
-      google: SWIFTSHADER_PROFILES
-    },
-    linux: {
-      intel: [
-        gpu(
-          "Intel(R) UHD Graphics 620",
-          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) UHD Graphics 630",
-          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) Iris(R) Xe Graphics",
-          "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) Graphics",
-          "ANGLE (Intel, Mesa Intel(R) Graphics (ADL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) HD Graphics 4000",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 4000 (IVB GT2), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "Intel(R) HD Graphics 530",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "Intel(R) HD Graphics 5500",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 5500 (BDW GT2), OpenGL 4.6)",
-          8192
-        )
-      ],
-      amd: [
-        gpu(
-          "AMD Radeon RX 6600",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6600 (radeonsi, navi23, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 6700 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 6800 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6800 XT (radeonsi, navi21, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 5700 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 5700 XT (radeonsi, navi10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 580",
-          "ANGLE (AMD, Mesa AMD Radeon RX 580 (radeonsi, polaris10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon R7 360",
-          "ANGLE (AMD, Mesa AMD Radeon R7 360 (radeonsi, bonaire, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "AMD Radeon HD 7750",
-          "ANGLE (AMD, Mesa AMD Radeon HD 7750 (radeonsi, verde, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "AMD Radeon R9 270",
-          "ANGLE (AMD, Mesa AMD Radeon R9 270 (radeonsi, pitcairn, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        )
-      ],
-      nvidia: [
-        gpu(
-          "NVIDIA GeForce RTX 3060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3070",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (nvidia-0x2484), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3080",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (nvidia-0x2206), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 2060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (nvidia-0x1f08), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 1660 SUPER",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (nvidia-0x21c4), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 1050 Ti",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (nvidia-0x1c82), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 960",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 960 (nvidia-0x1401), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 750 Ti",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 750 Ti (nvidia-0x1380), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 4090",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (nvidia-0x2684), OpenGL 4.6)",
-          32768
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3090",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (nvidia-0x2204), OpenGL 4.6)",
-          32768
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
-          32768
-        )
-      ],
-      google: SWIFTSHADER_PROFILES
-    }
-  };
-  function resolvePlatform2(options2) {
-    const requested = options2 && options2.platform;
-    if (requested === "win" || requested === "mac" || requested === "linux") return requested;
-    try {
-      const nav = globalThis.navigator || {};
-      const platform = String(nav.platform || "");
-      const ua = String(nav.userAgent || "");
-      if (/^win/i.test(platform) || /windows/i.test(ua)) return "win";
-      if (/^mac|iphone|ipad|ipod/i.test(platform) || /mac os x|macintosh|iphone|ipad/i.test(ua)) {
-        return "mac";
-      }
-    } catch (e) {
-    }
-    return "linux";
-  }
-  function detectBrand(vendor, renderer) {
-    const text = (vendor + " " + renderer).toLowerCase();
-    if (/swiftshader|llvmpipe|softpipe/.test(text)) return "google";
-    if (/google inc\.\s*\(google(?: inc\.?)?\)/.test(text)) return "google";
-    if (/nvidia/.test(text)) return "nvidia";
-    if (/advanced micro devices|\bamd\b|radeon|\bati\b/.test(text)) return "amd";
-    if (/\bintel\b/.test(text)) return "intel";
-    if (/\bapple\b/.test(text)) return "apple";
-    if (/\bmicrosoft\b|basic render driver|\bwarp\b/.test(text)) return "microsoft";
-    return "unknown";
-  }
-  function makeVendor(nativeVendor, brand) {
-    const label = VENDOR_LABEL[brand];
-    if (!label) return nativeVendor;
-    const nativeText = String(nativeVendor || "");
-    const parenthetical = /\(([^()]*)\)\s*$/.exec(nativeText);
-    const brandText = parenthetical ? parenthetical[1] : nativeText;
-    if (brandText.toLowerCase().indexOf(label.toLowerCase()) !== -1) {
-      return nativeVendor;
-    }
-    const angle = /^(\s*[^(]+?)\s*\([^()]*\)\s*$/.exec(nativeVendor || "");
-    if (angle && /google/i.test(angle[1])) {
-      return angle[1].trim() + " (" + label + ")";
-    }
-    const plain = VENDOR_PLAIN[brand];
-    return plain || nativeVendor;
-  }
-  function normalizeModel(value) {
-    let text = String(value || "").trim();
-    const angle = /^ANGLE\s*\(\s*[^,]+,\s*([\s\S]+?)\s*,\s*[^,]+\)\s*$/i.exec(text);
-    if (angle) text = angle[1];
-    text = text.replace(/^ANGLE\s+Metal\s+Renderer:\s*/i, "");
-    text = text.replace(/\s+Direct3D(?:8|9|10|11|12)\b[\s\S]*$/i, "");
-    text = text.replace(/\s*\((?:radeonsi|nvidia-0x[0-9a-f]+)[^)]*\)\s*$/i, "");
-    text = text.replace(
-      /\s*\((?:KBL|CFL|SKL|IVB|TGL|ADL|RKL|JSL|EHL|HSW|BDW|ICL|DG1|MTL|ARL)\s+GT\d\)\s*$/i,
-      ""
-    );
-    text = text.replace(/^Mesa\s+/i, "");
-    const swiftshader = /SwiftShader Device \(([^)]+)\)/i.exec(text);
-    if (swiftshader) text = "SwiftShader Device " + swiftshader[1];
-    return text.replace(/\s+/g, " ").trim().toLowerCase();
-  }
-  function selectIndex(key, label, count) {
-    if (count <= 0) return -1;
-    const digest = hmacSha256(key, label);
-    return readUint32BE(digest, 0) % count;
-  }
-  var state2 = null;
-  var installedRealms4 = /* @__PURE__ */ new WeakSet();
+  var installedRealms7 = /* @__PURE__ */ new WeakSet();
   var patchedPrototypes = /* @__PURE__ */ new WeakSet();
   function readNative(context, nativeGetParameter, nativeGetExtension) {
     let extension;
@@ -2644,37 +4142,15 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     if (typeof vendor !== "string" || !vendor) return null;
     if (typeof renderer !== "string" || !renderer) return null;
-    if (typeof maxTexture !== "number" || !Number.isFinite(maxTexture) || maxTexture <= 0) {
-      return null;
-    }
-    return { vendor, renderer, maxTexture };
-  }
-  function chooseSpoof(info, current) {
-    const brand = detectBrand(info.vendor, info.renderer);
-    if (brand === "unknown") return null;
-    const library = GPU_LIBRARY[current.platform];
-    const models = library && library[brand];
-    if (!models || models.length === 0) return null;
-    const nativeModel = normalizeModel(info.renderer);
-    const candidates = models.filter((entry) => entry.maxTexture === info.maxTexture && entry.renderer !== info.renderer && normalizeModel(entry.model) !== nativeModel);
-    if (candidates.length === 0) return null;
-    const label = "webgl|" + current.platform + "|" + brand + "|" + info.maxTexture + "|" + info.vendor + "|" + info.renderer;
-    const index = selectIndex(current.key, label, candidates.length);
-    if (index < 0) return null;
-    return {
-      vendor: makeVendor(info.vendor, brand),
-      renderer: candidates[index].renderer
-    };
+    if (typeof maxTexture !== "number" || !Number.isFinite(maxTexture) || maxTexture <= 0) return null;
+    return { vendor, renderer, maxTexture, source: "webgl" };
   }
   function choiceFor(context, nativeGetParameter, nativeGetExtension) {
-    const current = state2;
-    if (!current) return null;
-    if (current.resolved) return current.spoof;
     const info = readNative(context, nativeGetParameter, nativeGetExtension);
     if (!info) return null;
-    current.resolved = true;
-    current.spoof = chooseSpoof(info, current);
-    return current.spoof;
+    const profile = gpuProfileFor(info);
+    if (!profile) return null;
+    return { vendor: profile.vendor, renderer: profile.renderer };
   }
   function patchPrototype(proto) {
     if (!proto || typeof proto.getParameter !== "function") return;
@@ -2689,9 +4165,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
           const pname = args[0];
           if (pname === GL_UNMASKED_VENDOR || pname === GL_UNMASKED_RENDERER) {
             const spoof = choiceFor(thisArg, target, nativeGetExtension);
-            if (spoof) {
-              return pname === GL_UNMASKED_VENDOR ? spoof.vendor : spoof.renderer;
-            }
+            if (spoof) return pname === GL_UNMASKED_VENDOR ? spoof.vendor : spoof.renderer;
           }
         } catch (e) {
         }
@@ -2702,15 +4176,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function installWebGLProtection(options2) {
     try {
       const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
-      state2 = {
-        key: hmacSha256(seed, "fp-guard/webgl/selection-v1"),
-        platform: resolvePlatform2(options2),
-        resolved: false,
-        spoof: null
-      };
+      configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
       const realm = options2 && options2.realm || globalThis;
-      if (installedRealms4.has(realm)) return;
-      installedRealms4.add(realm);
+      if (installedRealms7.has(realm)) return;
+      installedRealms7.add(realm);
       const G = realm;
       patchPrototype(G.WebGLRenderingContext && G.WebGLRenderingContext.prototype);
       patchPrototype(G.WebGL2RenderingContext && G.WebGL2RenderingContext.prototype);
@@ -2718,11 +4187,150 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/webgpu.ts
+  var installedRealms8 = /* @__PURE__ */ new WeakSet();
+  var adapterProxies = /* @__PURE__ */ new WeakMap();
+  var infoProxies = /* @__PURE__ */ new WeakMap();
+  function wrapInfo(nativeInfo, profile, G) {
+    const existing = nativeInfo && typeof nativeInfo === "object" ? infoProxies.get(nativeInfo) : void 0;
+    if (existing) return existing;
+    const proto = nativeInfo && typeof nativeInfo === "object" ? Object.getPrototypeOf(nativeInfo) : G.GPUAdapterInfo && G.GPUAdapterInfo.prototype || Object.prototype;
+    const target = Object.create(proto);
+    const override = {
+      vendor: profile.webgpu.vendor,
+      architecture: profile.webgpu.architecture,
+      device: profile.webgpu.device,
+      description: profile.webgpu.description
+    };
+    const proxy = new Proxy(target, {
+      get(_t, prop) {
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) {
+          return override[prop];
+        }
+        if (nativeInfo && typeof nativeInfo === "object") {
+          try {
+            const value = Reflect.get(nativeInfo, prop, nativeInfo);
+            return typeof value === "function" ? value.bind(nativeInfo) : value;
+          } catch (e) {
+          }
+        }
+        return void 0;
+      },
+      has(_t, prop) {
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) return true;
+        return nativeInfo ? Reflect.has(nativeInfo, prop) : false;
+      },
+      ownKeys() {
+        return Object.keys(override);
+      },
+      getOwnPropertyDescriptor(_t, prop) {
+        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) {
+          return { configurable: true, enumerable: true, writable: false, value: override[prop] };
+        }
+        return void 0;
+      }
+    });
+    if (nativeInfo && typeof nativeInfo === "object") infoProxies.set(nativeInfo, proxy);
+    return proxy;
+  }
+  function wrapAdapter(nativeAdapter, nativeInfo, profile, G) {
+    const cached = adapterProxies.get(nativeAdapter);
+    if (cached) return cached;
+    const spoofInfo = wrapInfo(nativeInfo, profile, G);
+    const methods = /* @__PURE__ */ new Map();
+    const proxy = new Proxy(nativeAdapter, {
+      get(target, prop) {
+        if (prop === "info") return spoofInfo;
+        if (prop === "requestAdapterInfo") {
+          if (typeof target.requestAdapterInfo !== "function") return void 0;
+          return () => Promise.resolve(spoofInfo);
+        }
+        const value = Reflect.get(target, prop, target);
+        if (typeof value === "function") {
+          let bound = methods.get(prop);
+          if (!bound) {
+            bound = value.bind(target);
+            methods.set(prop, bound);
+          }
+          return bound;
+        }
+        return value;
+      },
+      set(target, prop, value) {
+        return Reflect.set(target, prop, value, target);
+      },
+      has(target, prop) {
+        if (prop === "info" || prop === "requestAdapterInfo") return true;
+        return Reflect.has(target, prop);
+      }
+    });
+    adapterProxies.set(nativeAdapter, proxy);
+    return proxy;
+  }
+  function ensureProfile(G, adapter, nativeInfo) {
+    const current = currentGpuProfile();
+    if (current) return current;
+    const probed = probeNativeGpu(G);
+    if (probed) {
+      const fromProbe = gpuProfileFor(probed);
+      if (fromProbe) return fromProbe;
+    }
+    const fromGpu = gpuInfoFromWebGPU(nativeInfo, (() => {
+      try {
+        return adapter && adapter.limits;
+      } catch (e) {
+        return void 0;
+      }
+    })());
+    return fromGpu ? gpuProfileFor(fromGpu) : null;
+  }
+  async function wrapResolvedAdapter(nativeAdapter, G) {
+    if (!nativeAdapter || typeof nativeAdapter !== "object") return nativeAdapter;
+    if (adapterProxies.has(nativeAdapter)) return adapterProxies.get(nativeAdapter);
+    let nativeInfo = null;
+    try {
+      nativeInfo = nativeAdapter.info;
+    } catch (e) {
+    }
+    if (!nativeInfo && typeof nativeAdapter.requestAdapterInfo === "function") {
+      try {
+        nativeInfo = await nativeAdapter.requestAdapterInfo();
+      } catch (e) {
+      }
+    }
+    const profile = ensureProfile(G, nativeAdapter, nativeInfo);
+    if (!profile) return nativeAdapter;
+    return wrapAdapter(nativeAdapter, nativeInfo, profile, G);
+  }
+  function installWebGPUProtection(options2) {
+    try {
+      const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
+      configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
+      const realm = options2 && options2.realm || globalThis;
+      if (installedRealms8.has(realm)) return;
+      const G = realm;
+      const gpuProto = G.GPU && G.GPU.prototype;
+      if (!gpuProto || typeof gpuProto.requestAdapter !== "function") return;
+      installedRealms8.add(realm);
+      const nativeRequest = gpuProto.requestAdapter;
+      gpuProto.requestAdapter = new Proxy(nativeRequest, {
+        apply(target, thisArg, args) {
+          const result = Reflect.apply(target, thisArg, args);
+          if (!result || typeof result.then !== "function") return result;
+          return result.then((adapter) => wrapResolvedAdapter(adapter, G));
+        }
+      });
+    } catch (e) {
+    }
+  }
+
   // src/inject.ts
-  function install3(G, features, sessionKey) {
-    const siteId = getTopLevelSiteId();
-    const platform = detectPlatform();
+  function install7(G, features, sessionKey, storedProfile) {
+    const siteId = getTopLevelSiteId(G);
+    const uaPreset = features.uaPreset;
+    const platform = presetPlatform(uaPreset) || detectPlatform(G);
     const keys = deriveSiteKeys(sessionKey, siteId);
+    const profile = features.ipSpoof && storedProfile ? storedProfile : null;
     let isSubframe = false;
     try {
       isSubframe = G.top !== G;
@@ -2753,13 +4361,52 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       }
       if (features.webgl) {
         try {
+          prepareGpuProbe(realm);
           installWebGLProtection({ ...base, seed: keys.webgl });
+          installWebGPUProtection({ ...base, seed: keys.webgl });
         } catch (e) {
         }
       }
       if (features.fonts) {
         try {
           installFontProtection({ ...base, seed: keys.fonts });
+        } catch (e) {
+        }
+      }
+      if (uaPreset !== "native") {
+        try {
+          installUA(realm, uaPreset);
+        } catch (e) {
+        }
+      }
+      if (profile) {
+        try {
+          installLocaleProtection(realm, {
+            timeZone: profile.timeZone,
+            languages: profile.languages
+          });
+          installGeolocationProtection(realm, {
+            latitude: profile.latitude,
+            longitude: profile.longitude,
+            accuracy: profile.accuracy,
+            seed: sessionKey
+          });
+        } catch (e) {
+        }
+      }
+      if (features.blockThirdPartyCookies && realm === G) {
+        try {
+          installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId);
+        } catch (e) {
+        }
+      }
+      if (features.fixWindowSize) {
+        try {
+          installGeometryProtection({
+            realm,
+            platform,
+            force: uaPreset !== "native"
+          });
         } catch (e) {
         }
       }
@@ -2823,6 +4470,202 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // data/regions.json
+  var regions_default = [{ country: "AD", timeZone: "Europe/Andorra", latitude: 42.5, longitude: 1.5167, languages: ["ca-AD", "ca"], place: "Europe/Andorra", id: 0 }, { country: "AE", timeZone: "Asia/Dubai", latitude: 25.3, longitude: 55.3, languages: ["ar-AE", "ar"], place: "Asia/Dubai", id: 1 }, { country: "AF", timeZone: "Asia/Kabul", latitude: 34.5167, longitude: 69.2, languages: ["fa-AF", "fa"], place: "Asia/Kabul", id: 2 }, { country: "AG", timeZone: "America/Antigua", latitude: 17.05, longitude: -61.8, languages: ["en-AG", "en"], place: "America/Antigua", id: 3 }, { country: "AI", timeZone: "America/Anguilla", latitude: 18.2, longitude: -63.0667, languages: ["en-AI", "en"], place: "America/Anguilla", id: 4 }, { country: "AL", timeZone: "Europe/Tirane", latitude: 41.3333, longitude: 19.8333, languages: ["sq-AL", "sq"], place: "Europe/Tirane", id: 5 }, { country: "AM", timeZone: "Asia/Yerevan", latitude: 40.1833, longitude: 44.5, languages: ["hy-AM", "hy"], place: "Asia/Yerevan", id: 6 }, { country: "AO", timeZone: "Africa/Luanda", latitude: -8.8, longitude: 13.2333, languages: ["pt-AO", "pt"], place: "Africa/Luanda", id: 7 }, { country: "AQ", timeZone: "Antarctica/McMurdo", latitude: -77.8333, longitude: 166.6, languages: ["en-AQ", "en"], place: "New Zealand time - McMurdo, South Pole", id: 8 }, { country: "AQ", timeZone: "Antarctica/Casey", latitude: -66.2833, longitude: 110.5167, languages: ["en-AQ", "en"], place: "Casey", id: 9 }, { country: "AQ", timeZone: "Antarctica/Davis", latitude: -68.5833, longitude: 77.9667, languages: ["en-AQ", "en"], place: "Davis", id: 10 }, { country: "AQ", timeZone: "Antarctica/DumontDUrville", latitude: -66.6667, longitude: 140.0167, languages: ["en-AQ", "en"], place: "Dumont-d'Urville", id: 11 }, { country: "AQ", timeZone: "Antarctica/Mawson", latitude: -67.6, longitude: 62.8833, languages: ["en-AQ", "en"], place: "Mawson", id: 12 }, { country: "AQ", timeZone: "Antarctica/Palmer", latitude: -64.8, longitude: -64.1, languages: ["en-AQ", "en"], place: "Palmer", id: 13 }, { country: "AQ", timeZone: "Antarctica/Rothera", latitude: -67.5667, longitude: -68.1333, languages: ["en-AQ", "en"], place: "Rothera", id: 14 }, { country: "AQ", timeZone: "Antarctica/Syowa", latitude: -69.0061, longitude: 39.59, languages: ["en-AQ", "en"], place: "Syowa", id: 15 }, { country: "AQ", timeZone: "Antarctica/Troll", latitude: -72.0114, longitude: 2.535, languages: ["en-AQ", "en"], place: "Troll", id: 16 }, { country: "AQ", timeZone: "Antarctica/Vostok", latitude: -78.4, longitude: 106.9, languages: ["en-AQ", "en"], place: "Vostok", id: 17 }, { country: "AR", timeZone: "America/Argentina/Buenos_Aires", latitude: -34.6, longitude: -58.45, languages: ["es-AR", "es"], place: "Buenos Aires (BA, CF)", id: 18 }, { country: "AR", timeZone: "America/Argentina/Cordoba", latitude: -31.4, longitude: -64.1833, languages: ["es-AR", "es"], place: "Argentina (most areas: CB, CC, CN, ER, FM, MN, SE, SF)", id: 19 }, { country: "AR", timeZone: "America/Argentina/Salta", latitude: -24.7833, longitude: -65.4167, languages: ["es-AR", "es"], place: "Salta (SA, LP, NQ, RN)", id: 20 }, { country: "AR", timeZone: "America/Argentina/Jujuy", latitude: -24.1833, longitude: -65.3, languages: ["es-AR", "es"], place: "Jujuy (JY)", id: 21 }, { country: "AR", timeZone: "America/Argentina/Tucuman", latitude: -26.8167, longitude: -65.2167, languages: ["es-AR", "es"], place: "Tucuman (TM)", id: 22 }, { country: "AR", timeZone: "America/Argentina/Catamarca", latitude: -28.4667, longitude: -65.7833, languages: ["es-AR", "es"], place: "Catamarca (CT), Chubut (CH)", id: 23 }, { country: "AR", timeZone: "America/Argentina/La_Rioja", latitude: -29.4333, longitude: -66.85, languages: ["es-AR", "es"], place: "La Rioja (LR)", id: 24 }, { country: "AR", timeZone: "America/Argentina/San_Juan", latitude: -31.5333, longitude: -68.5167, languages: ["es-AR", "es"], place: "San Juan (SJ)", id: 25 }, { country: "AR", timeZone: "America/Argentina/Mendoza", latitude: -32.8833, longitude: -68.8167, languages: ["es-AR", "es"], place: "Mendoza (MZ)", id: 26 }, { country: "AR", timeZone: "America/Argentina/San_Luis", latitude: -33.3167, longitude: -66.35, languages: ["es-AR", "es"], place: "San Luis (SL)", id: 27 }, { country: "AR", timeZone: "America/Argentina/Rio_Gallegos", latitude: -51.6333, longitude: -69.2167, languages: ["es-AR", "es"], place: "Santa Cruz (SC)", id: 28 }, { country: "AR", timeZone: "America/Argentina/Ushuaia", latitude: -54.8, longitude: -68.3, languages: ["es-AR", "es"], place: "Tierra del Fuego (TF)", id: 29 }, { country: "AS", timeZone: "Pacific/Pago_Pago", latitude: -14.2667, longitude: -170.7, languages: ["sm-AS", "sm"], place: "Pacific/Pago_Pago", id: 30 }, { country: "AT", timeZone: "Europe/Vienna", latitude: 48.2167, longitude: 16.3333, languages: ["de-AT", "de"], place: "Europe/Vienna", id: 31 }, { country: "AU", timeZone: "Australia/Lord_Howe", latitude: -31.55, longitude: 159.0833, languages: ["en-AU", "en"], place: "Lord Howe Island", id: 32 }, { country: "AU", timeZone: "Antarctica/Macquarie", latitude: -54.5, longitude: 158.95, languages: ["en-AU", "en"], place: "Macquarie Island", id: 33 }, { country: "AU", timeZone: "Australia/Hobart", latitude: -42.8833, longitude: 147.3167, languages: ["en-AU", "en"], place: "Tasmania", id: 34 }, { country: "AU", timeZone: "Australia/Melbourne", latitude: -37.8167, longitude: 144.9667, languages: ["en-AU", "en"], place: "Victoria", id: 35 }, { country: "AU", timeZone: "Australia/Sydney", latitude: -33.8667, longitude: 151.2167, languages: ["en-AU", "en"], place: "New South Wales (most areas)", id: 36 }, { country: "AU", timeZone: "Australia/Broken_Hill", latitude: -31.95, longitude: 141.45, languages: ["en-AU", "en"], place: "New South Wales (Yancowinna)", id: 37 }, { country: "AU", timeZone: "Australia/Brisbane", latitude: -27.4667, longitude: 153.0333, languages: ["en-AU", "en"], place: "Queensland (most areas)", id: 38 }, { country: "AU", timeZone: "Australia/Lindeman", latitude: -20.2667, longitude: 149, languages: ["en-AU", "en"], place: "Queensland (Whitsunday Islands)", id: 39 }, { country: "AU", timeZone: "Australia/Adelaide", latitude: -34.9167, longitude: 138.5833, languages: ["en-AU", "en"], place: "South Australia", id: 40 }, { country: "AU", timeZone: "Australia/Darwin", latitude: -12.4667, longitude: 130.8333, languages: ["en-AU", "en"], place: "Northern Territory", id: 41 }, { country: "AU", timeZone: "Australia/Perth", latitude: -31.95, longitude: 115.85, languages: ["en-AU", "en"], place: "Western Australia (most areas)", id: 42 }, { country: "AU", timeZone: "Australia/Eucla", latitude: -31.7167, longitude: 128.8667, languages: ["en-AU", "en"], place: "Western Australia (Eucla)", id: 43 }, { country: "AW", timeZone: "America/Aruba", latitude: 12.5, longitude: -69.9667, languages: ["nl-AW", "nl"], place: "America/Aruba", id: 44 }, { country: "AX", timeZone: "Europe/Mariehamn", latitude: 60.1, longitude: 19.95, languages: ["sv-AX", "sv"], place: "Europe/Mariehamn", id: 45 }, { country: "AZ", timeZone: "Asia/Baku", latitude: 40.3833, longitude: 49.85, languages: ["az-AZ", "az"], place: "Asia/Baku", id: 46 }, { country: "BA", timeZone: "Europe/Sarajevo", latitude: 43.8667, longitude: 18.4167, languages: ["bs-BA", "bs"], place: "Europe/Sarajevo", id: 47 }, { country: "BB", timeZone: "America/Barbados", latitude: 13.1, longitude: -59.6167, languages: ["en-BB", "en"], place: "America/Barbados", id: 48 }, { country: "BD", timeZone: "Asia/Dhaka", latitude: 23.7167, longitude: 90.4167, languages: ["bn-BD", "bn"], place: "Asia/Dhaka", id: 49 }, { country: "BE", timeZone: "Europe/Brussels", latitude: 50.8333, longitude: 4.3333, languages: ["nl-BE", "nl"], place: "Europe/Brussels", id: 50 }, { country: "BF", timeZone: "Africa/Ouagadougou", latitude: 12.3667, longitude: -1.5167, languages: ["fr-BF", "fr"], place: "Africa/Ouagadougou", id: 51 }, { country: "BG", timeZone: "Europe/Sofia", latitude: 42.6833, longitude: 23.3167, languages: ["bg-BG", "bg"], place: "Europe/Sofia", id: 52 }, { country: "BH", timeZone: "Asia/Bahrain", latitude: 26.3833, longitude: 50.5833, languages: ["ar-BH", "ar"], place: "Asia/Bahrain", id: 53 }, { country: "BI", timeZone: "Africa/Bujumbura", latitude: -3.3833, longitude: 29.3667, languages: ["rn-BI", "rn"], place: "Africa/Bujumbura", id: 54 }, { country: "BJ", timeZone: "Africa/Porto-Novo", latitude: 6.4833, longitude: 2.6167, languages: ["fr-BJ", "fr"], place: "Africa/Porto-Novo", id: 55 }, { country: "BL", timeZone: "America/St_Barthelemy", latitude: 17.8833, longitude: -62.85, languages: ["fr-BL", "fr"], place: "America/St_Barthelemy", id: 56 }, { country: "BM", timeZone: "Atlantic/Bermuda", latitude: 32.2833, longitude: -64.7667, languages: ["en-BM", "en"], place: "Atlantic/Bermuda", id: 57 }, { country: "BN", timeZone: "Asia/Brunei", latitude: 4.9333, longitude: 114.9167, languages: ["ms-BN", "ms"], place: "Asia/Brunei", id: 58 }, { country: "BO", timeZone: "America/La_Paz", latitude: -16.5, longitude: -68.15, languages: ["es-BO", "es"], place: "America/La_Paz", id: 59 }, { country: "BQ", timeZone: "America/Kralendijk", latitude: 12.1508, longitude: -68.2767, languages: ["pap-BQ", "pap"], place: "America/Kralendijk", id: 60 }, { country: "BR", timeZone: "America/Noronha", latitude: -3.85, longitude: -32.4167, languages: ["pt-BR", "pt"], place: "Atlantic islands", id: 61 }, { country: "BR", timeZone: "America/Belem", latitude: -1.45, longitude: -48.4833, languages: ["pt-BR", "pt"], place: "Para (east), Amapa", id: 62 }, { country: "BR", timeZone: "America/Fortaleza", latitude: -3.7167, longitude: -38.5, languages: ["pt-BR", "pt"], place: "Brazil (northeast: MA, PI, CE, RN, PB)", id: 63 }, { country: "BR", timeZone: "America/Recife", latitude: -8.05, longitude: -34.9, languages: ["pt-BR", "pt"], place: "Pernambuco", id: 64 }, { country: "BR", timeZone: "America/Araguaina", latitude: -7.2, longitude: -48.2, languages: ["pt-BR", "pt"], place: "Tocantins", id: 65 }, { country: "BR", timeZone: "America/Maceio", latitude: -9.6667, longitude: -35.7167, languages: ["pt-BR", "pt"], place: "Alagoas, Sergipe", id: 66 }, { country: "BR", timeZone: "America/Bahia", latitude: -12.9833, longitude: -38.5167, languages: ["pt-BR", "pt"], place: "Bahia", id: 67 }, { country: "BR", timeZone: "America/Sao_Paulo", latitude: -23.5333, longitude: -46.6167, languages: ["pt-BR", "pt"], place: "Brazil (southeast: GO, DF, MG, ES, RJ, SP, PR, SC, RS)", id: 68 }, { country: "BR", timeZone: "America/Campo_Grande", latitude: -20.45, longitude: -54.6167, languages: ["pt-BR", "pt"], place: "Mato Grosso do Sul", id: 69 }, { country: "BR", timeZone: "America/Cuiaba", latitude: -15.5833, longitude: -56.0833, languages: ["pt-BR", "pt"], place: "Mato Grosso", id: 70 }, { country: "BR", timeZone: "America/Santarem", latitude: -2.4333, longitude: -54.8667, languages: ["pt-BR", "pt"], place: "Para (west)", id: 71 }, { country: "BR", timeZone: "America/Porto_Velho", latitude: -8.7667, longitude: -63.9, languages: ["pt-BR", "pt"], place: "Rondonia", id: 72 }, { country: "BR", timeZone: "America/Boa_Vista", latitude: 2.8167, longitude: -60.6667, languages: ["pt-BR", "pt"], place: "Roraima", id: 73 }, { country: "BR", timeZone: "America/Manaus", latitude: -3.1333, longitude: -60.0167, languages: ["pt-BR", "pt"], place: "Amazonas (east)", id: 74 }, { country: "BR", timeZone: "America/Eirunepe", latitude: -6.6667, longitude: -69.8667, languages: ["pt-BR", "pt"], place: "Amazonas (west)", id: 75 }, { country: "BR", timeZone: "America/Rio_Branco", latitude: -9.9667, longitude: -67.8, languages: ["pt-BR", "pt"], place: "Acre", id: 76 }, { country: "BS", timeZone: "America/Nassau", latitude: 25.0833, longitude: -77.35, languages: ["en-BS", "en"], place: "America/Nassau", id: 77 }, { country: "BT", timeZone: "Asia/Thimphu", latitude: 27.4667, longitude: 89.65, languages: ["dz-BT", "dz"], place: "Asia/Thimphu", id: 78 }, { country: "BW", timeZone: "Africa/Gaborone", latitude: -24.65, longitude: 25.9167, languages: ["en-BW", "en"], place: "Africa/Gaborone", id: 79 }, { country: "BY", timeZone: "Europe/Minsk", latitude: 53.9, longitude: 27.5667, languages: ["ru-BY", "ru"], place: "Europe/Minsk", id: 80 }, { country: "BZ", timeZone: "America/Belize", latitude: 17.5, longitude: -88.2, languages: ["en-BZ", "en"], place: "America/Belize", id: 81 }, { country: "CA", timeZone: "America/St_Johns", latitude: 47.5667, longitude: -52.7167, languages: ["en-CA", "en"], place: "Newfoundland, Labrador (SE)", id: 82 }, { country: "CA", timeZone: "America/Halifax", latitude: 44.65, longitude: -63.6, languages: ["en-CA", "en"], place: "Atlantic - NS (most areas), PE", id: 83 }, { country: "CA", timeZone: "America/Glace_Bay", latitude: 46.2, longitude: -59.95, languages: ["en-CA", "en"], place: "Atlantic - NS (Cape Breton)", id: 84 }, { country: "CA", timeZone: "America/Moncton", latitude: 46.1, longitude: -64.7833, languages: ["en-CA", "en"], place: "Atlantic - New Brunswick", id: 85 }, { country: "CA", timeZone: "America/Goose_Bay", latitude: 53.3333, longitude: -60.4167, languages: ["en-CA", "en"], place: "Atlantic - Labrador (most areas)", id: 86 }, { country: "CA", timeZone: "America/Blanc-Sablon", latitude: 51.4167, longitude: -57.1167, languages: ["en-CA", "en"], place: "AST - QC (Lower North Shore)", id: 87 }, { country: "CA", timeZone: "America/Toronto", latitude: 43.65, longitude: -79.3833, languages: ["en-CA", "en"], place: "Eastern - ON & QC (most areas)", id: 88 }, { country: "CA", timeZone: "America/Iqaluit", latitude: 63.7333, longitude: -68.4667, languages: ["en-CA", "en"], place: "Eastern - NU (most areas)", id: 89 }, { country: "CA", timeZone: "America/Atikokan", latitude: 48.7586, longitude: -91.6217, languages: ["en-CA", "en"], place: "EST - ON (Atikokan), NU (Coral H)", id: 90 }, { country: "CA", timeZone: "America/Winnipeg", latitude: 49.8833, longitude: -97.15, languages: ["en-CA", "en"], place: "EST - Manitoba, ON (northwest)", id: 91 }, { country: "CA", timeZone: "America/Resolute", latitude: 74.6956, longitude: -94.8292, languages: ["en-CA", "en"], place: "Central - NU (Resolute)", id: 92 }, { country: "CA", timeZone: "America/Rankin_Inlet", latitude: 62.8167, longitude: -92.0831, languages: ["en-CA", "en"], place: "Central - NU (central)", id: 93 }, { country: "CA", timeZone: "America/Regina", latitude: 50.4, longitude: -104.65, languages: ["en-CA", "en"], place: "CST - SK (most areas)", id: 94 }, { country: "CA", timeZone: "America/Swift_Current", latitude: 50.2833, longitude: -107.8333, languages: ["en-CA", "en"], place: "CST - SK (midwest)", id: 95 }, { country: "CA", timeZone: "America/Edmonton", latitude: 53.55, longitude: -113.4667, languages: ["en-CA", "en"], place: "CST - AB, BC(E), NT(E), SK(W)", id: 96 }, { country: "CA", timeZone: "America/Cambridge_Bay", latitude: 69.1139, longitude: -105.0528, languages: ["en-CA", "en"], place: "Mountain - NU (west)", id: 97 }, { country: "CA", timeZone: "America/Inuvik", latitude: 68.3497, longitude: -133.7167, languages: ["en-CA", "en"], place: "CST - NT (west)", id: 98 }, { country: "CA", timeZone: "America/Vancouver", latitude: 49.2667, longitude: -123.1167, languages: ["en-CA", "en"], place: "MST - BC (most areas)", id: 99 }, { country: "CA", timeZone: "America/Creston", latitude: 49.1, longitude: -116.5167, languages: ["en-CA", "en"], place: "MST - BC (Creston)", id: 100 }, { country: "CA", timeZone: "America/Dawson_Creek", latitude: 55.7667, longitude: -120.2333, languages: ["en-CA", "en"], place: "MST - BC (Dawson Cr, Ft St John)", id: 101 }, { country: "CA", timeZone: "America/Fort_Nelson", latitude: 58.8, longitude: -122.7, languages: ["en-CA", "en"], place: "MST - BC (Ft Nelson)", id: 102 }, { country: "CA", timeZone: "America/Whitehorse", latitude: 60.7167, longitude: -135.05, languages: ["en-CA", "en"], place: "MST - Yukon (east)", id: 103 }, { country: "CA", timeZone: "America/Dawson", latitude: 64.0667, longitude: -139.4167, languages: ["en-CA", "en"], place: "MST - Yukon (west)", id: 104 }, { country: "CC", timeZone: "Indian/Cocos", latitude: -12.1667, longitude: 96.9167, languages: ["ms-CC", "ms"], place: "Indian/Cocos", id: 105 }, { country: "CD", timeZone: "Africa/Kinshasa", latitude: -4.3, longitude: 15.3, languages: ["fr-CD", "fr"], place: "Dem. Rep. of Congo (west)", id: 106 }, { country: "CD", timeZone: "Africa/Lubumbashi", latitude: -11.6667, longitude: 27.4667, languages: ["fr-CD", "fr"], place: "Dem. Rep. of Congo (east)", id: 107 }, { country: "CF", timeZone: "Africa/Bangui", latitude: 4.3667, longitude: 18.5833, languages: ["sg-CF", "sg"], place: "Africa/Bangui", id: 108 }, { country: "CG", timeZone: "Africa/Brazzaville", latitude: -4.2667, longitude: 15.2833, languages: ["fr-CG", "fr"], place: "Africa/Brazzaville", id: 109 }, { country: "CH", timeZone: "Europe/Zurich", latitude: 47.3833, longitude: 8.5333, languages: ["de-CH", "de"], place: "Europe/Zurich", id: 110 }, { country: "CI", timeZone: "Africa/Abidjan", latitude: 5.3167, longitude: -4.0333, languages: ["fr-CI", "fr"], place: "Africa/Abidjan", id: 111 }, { country: "CK", timeZone: "Pacific/Rarotonga", latitude: -21.2333, longitude: -159.7667, languages: ["en-CK", "en"], place: "Pacific/Rarotonga", id: 112 }, { country: "CL", timeZone: "America/Santiago", latitude: -33.45, longitude: -70.6667, languages: ["es-CL", "es"], place: "most of Chile", id: 113 }, { country: "CL", timeZone: "America/Coyhaique", latitude: -45.5667, longitude: -72.0667, languages: ["es-CL", "es"], place: "Aysen Region", id: 114 }, { country: "CL", timeZone: "America/Punta_Arenas", latitude: -53.15, longitude: -70.9167, languages: ["es-CL", "es"], place: "Magallanes Region", id: 115 }, { country: "CL", timeZone: "Pacific/Easter", latitude: -27.15, longitude: -109.4333, languages: ["es-CL", "es"], place: "Easter Island", id: 116 }, { country: "CM", timeZone: "Africa/Douala", latitude: 4.05, longitude: 9.7, languages: ["fr-CM", "fr"], place: "Africa/Douala", id: 117 }, { country: "CN", timeZone: "Asia/Shanghai", latitude: 31.2333, longitude: 121.4667, languages: ["zh-CN", "zh"], place: "Beijing Time", id: 118 }, { country: "CN", timeZone: "Asia/Urumqi", latitude: 43.8, longitude: 87.5833, languages: ["zh-CN", "zh"], place: "Xinjiang Time", id: 119 }, { country: "CO", timeZone: "America/Bogota", latitude: 4.6, longitude: -74.0833, languages: ["es-CO", "es"], place: "America/Bogota", id: 120 }, { country: "CR", timeZone: "America/Costa_Rica", latitude: 9.9333, longitude: -84.0833, languages: ["es-CR", "es"], place: "America/Costa_Rica", id: 121 }, { country: "CU", timeZone: "America/Havana", latitude: 23.1333, longitude: -82.3667, languages: ["es-CU", "es"], place: "America/Havana", id: 122 }, { country: "CV", timeZone: "Atlantic/Cape_Verde", latitude: 14.9167, longitude: -23.5167, languages: ["pt-CV", "pt"], place: "Atlantic/Cape_Verde", id: 123 }, { country: "CW", timeZone: "America/Curacao", latitude: 12.1833, longitude: -69, languages: ["pap-CW", "pap"], place: "America/Curacao", id: 124 }, { country: "CX", timeZone: "Indian/Christmas", latitude: -10.4167, longitude: 105.7167, languages: ["en-CX", "en"], place: "Indian/Christmas", id: 125 }, { country: "CY", timeZone: "Asia/Nicosia", latitude: 35.1667, longitude: 33.3667, languages: ["el-CY", "el"], place: "most of Cyprus", id: 126 }, { country: "CY", timeZone: "Asia/Famagusta", latitude: 35.1167, longitude: 33.95, languages: ["el-CY", "el"], place: "Northern Cyprus", id: 127 }, { country: "CZ", timeZone: "Europe/Prague", latitude: 50.0833, longitude: 14.4333, languages: ["cs-CZ", "cs"], place: "Europe/Prague", id: 128 }, { country: "DE", timeZone: "Europe/Berlin", latitude: 52.5, longitude: 13.3667, languages: ["de-DE", "de"], place: "most of Germany", id: 129 }, { country: "DE", timeZone: "Europe/Busingen", latitude: 47.7, longitude: 8.6833, languages: ["de-DE", "de"], place: "Busingen", id: 130 }, { country: "DJ", timeZone: "Africa/Djibouti", latitude: 11.6, longitude: 43.15, languages: ["fr-DJ", "fr"], place: "Africa/Djibouti", id: 131 }, { country: "DK", timeZone: "Europe/Copenhagen", latitude: 55.6667, longitude: 12.5833, languages: ["da-DK", "da"], place: "Europe/Copenhagen", id: 132 }, { country: "DM", timeZone: "America/Dominica", latitude: 15.3, longitude: -61.4, languages: ["en-DM", "en"], place: "America/Dominica", id: 133 }, { country: "DO", timeZone: "America/Santo_Domingo", latitude: 18.4667, longitude: -69.9, languages: ["es-DO", "es"], place: "America/Santo_Domingo", id: 134 }, { country: "DZ", timeZone: "Africa/Algiers", latitude: 36.7833, longitude: 3.05, languages: ["ar-DZ", "ar"], place: "Africa/Algiers", id: 135 }, { country: "EC", timeZone: "America/Guayaquil", latitude: -2.1667, longitude: -79.8333, languages: ["es-EC", "es"], place: "Ecuador (mainland)", id: 136 }, { country: "EC", timeZone: "Pacific/Galapagos", latitude: -0.9, longitude: -89.6, languages: ["es-EC", "es"], place: "Galapagos Islands", id: 137 }, { country: "EE", timeZone: "Europe/Tallinn", latitude: 59.4167, longitude: 24.75, languages: ["et-EE", "et"], place: "Europe/Tallinn", id: 138 }, { country: "EG", timeZone: "Africa/Cairo", latitude: 30.05, longitude: 31.25, languages: ["ar-EG", "ar"], place: "Africa/Cairo", id: 139 }, { country: "EH", timeZone: "Africa/El_Aaiun", latitude: 27.15, longitude: -13.2, languages: ["ar-EH", "ar"], place: "Africa/El_Aaiun", id: 140 }, { country: "ER", timeZone: "Africa/Asmara", latitude: 15.3333, longitude: 38.8833, languages: ["ti-ER", "ti"], place: "Africa/Asmara", id: 141 }, { country: "ES", timeZone: "Europe/Madrid", latitude: 40.4, longitude: -3.6833, languages: ["es-ES", "es"], place: "Spain (mainland)", id: 142 }, { country: "ES", timeZone: "Africa/Ceuta", latitude: 35.8833, longitude: -5.3167, languages: ["es-ES", "es"], place: "Ceuta, Melilla", id: 143 }, { country: "ES", timeZone: "Atlantic/Canary", latitude: 28.1, longitude: -15.4, languages: ["es-ES", "es"], place: "Canary Islands", id: 144 }, { country: "ET", timeZone: "Africa/Addis_Ababa", latitude: 9.0333, longitude: 38.7, languages: ["am-ET", "am"], place: "Africa/Addis_Ababa", id: 145 }, { country: "FI", timeZone: "Europe/Helsinki", latitude: 60.1667, longitude: 24.9667, languages: ["fi-FI", "fi"], place: "Europe/Helsinki", id: 146 }, { country: "FJ", timeZone: "Pacific/Fiji", latitude: -18.1333, longitude: 178.4167, languages: ["en-FJ", "en"], place: "Pacific/Fiji", id: 147 }, { country: "FK", timeZone: "Atlantic/Stanley", latitude: -51.7, longitude: -57.85, languages: ["en-FK", "en"], place: "Atlantic/Stanley", id: 148 }, { country: "FM", timeZone: "Pacific/Chuuk", latitude: 7.4167, longitude: 151.7833, languages: ["en-FM", "en"], place: "Chuuk/Truk, Yap", id: 149 }, { country: "FM", timeZone: "Pacific/Pohnpei", latitude: 6.9667, longitude: 158.2167, languages: ["en-FM", "en"], place: "Pohnpei/Ponape", id: 150 }, { country: "FM", timeZone: "Pacific/Kosrae", latitude: 5.3167, longitude: 162.9833, languages: ["en-FM", "en"], place: "Kosrae", id: 151 }, { country: "FO", timeZone: "Atlantic/Faroe", latitude: 62.0167, longitude: -6.7667, languages: ["fo-FO", "fo"], place: "Atlantic/Faroe", id: 152 }, { country: "FR", timeZone: "Europe/Paris", latitude: 48.8667, longitude: 2.3333, languages: ["fr-FR", "fr"], place: "Europe/Paris", id: 153 }, { country: "GA", timeZone: "Africa/Libreville", latitude: 0.3833, longitude: 9.45, languages: ["fr-GA", "fr"], place: "Africa/Libreville", id: 154 }, { country: "GB", timeZone: "Europe/London", latitude: 51.5083, longitude: -0.1253, languages: ["en-GB", "en"], place: "Europe/London", id: 155 }, { country: "GD", timeZone: "America/Grenada", latitude: 12.05, longitude: -61.75, languages: ["en-GD", "en"], place: "America/Grenada", id: 156 }, { country: "GE", timeZone: "Asia/Tbilisi", latitude: 41.7167, longitude: 44.8167, languages: ["ka-GE", "ka"], place: "Asia/Tbilisi", id: 157 }, { country: "GF", timeZone: "America/Cayenne", latitude: 4.9333, longitude: -52.3333, languages: ["fr-GF", "fr"], place: "America/Cayenne", id: 158 }, { country: "GG", timeZone: "Europe/Guernsey", latitude: 49.4547, longitude: -2.5361, languages: ["en-GG", "en"], place: "Europe/Guernsey", id: 159 }, { country: "GH", timeZone: "Africa/Accra", latitude: 5.55, longitude: -0.2167, languages: ["ak-GH", "ak"], place: "Africa/Accra", id: 160 }, { country: "GI", timeZone: "Europe/Gibraltar", latitude: 36.1333, longitude: -5.35, languages: ["en-GI", "en"], place: "Europe/Gibraltar", id: 161 }, { country: "GL", timeZone: "America/Nuuk", latitude: 64.1833, longitude: -51.7333, languages: ["kl-GL", "kl"], place: "most of Greenland", id: 162 }, { country: "GL", timeZone: "America/Danmarkshavn", latitude: 76.7667, longitude: -18.6667, languages: ["kl-GL", "kl"], place: "National Park (east coast)", id: 163 }, { country: "GL", timeZone: "America/Scoresbysund", latitude: 70.4833, longitude: -21.9667, languages: ["kl-GL", "kl"], place: "Scoresbysund/Ittoqqortoormiit", id: 164 }, { country: "GL", timeZone: "America/Thule", latitude: 76.5667, longitude: -68.7833, languages: ["kl-GL", "kl"], place: "Thule/Pituffik", id: 165 }, { country: "GM", timeZone: "Africa/Banjul", latitude: 13.4667, longitude: -16.65, languages: ["en-GM", "en"], place: "Africa/Banjul", id: 166 }, { country: "GN", timeZone: "Africa/Conakry", latitude: 9.5167, longitude: -13.7167, languages: ["fr-GN", "fr"], place: "Africa/Conakry", id: 167 }, { country: "GP", timeZone: "America/Guadeloupe", latitude: 16.2333, longitude: -61.5333, languages: ["fr-GP", "fr"], place: "America/Guadeloupe", id: 168 }, { country: "GQ", timeZone: "Africa/Malabo", latitude: 3.75, longitude: 8.7833, languages: ["es-GQ", "es"], place: "Africa/Malabo", id: 169 }, { country: "GR", timeZone: "Europe/Athens", latitude: 37.9667, longitude: 23.7167, languages: ["el-GR", "el"], place: "Europe/Athens", id: 170 }, { country: "GS", timeZone: "Atlantic/South_Georgia", latitude: -54.2667, longitude: -36.5333, languages: ["en-GS", "en"], place: "Atlantic/South_Georgia", id: 171 }, { country: "GT", timeZone: "America/Guatemala", latitude: 14.6333, longitude: -90.5167, languages: ["es-GT", "es"], place: "America/Guatemala", id: 172 }, { country: "GU", timeZone: "Pacific/Guam", latitude: 13.4667, longitude: 144.75, languages: ["en-GU", "en"], place: "Pacific/Guam", id: 173 }, { country: "GW", timeZone: "Africa/Bissau", latitude: 11.85, longitude: -15.5833, languages: ["pt-GW", "pt"], place: "Africa/Bissau", id: 174 }, { country: "GY", timeZone: "America/Guyana", latitude: 6.8, longitude: -58.1667, languages: ["en-GY", "en"], place: "America/Guyana", id: 175 }, { country: "HK", timeZone: "Asia/Hong_Kong", latitude: 22.2833, longitude: 114.15, languages: ["zh-HK", "zh"], place: "Asia/Hong_Kong", id: 176 }, { country: "HN", timeZone: "America/Tegucigalpa", latitude: 14.1, longitude: -87.2167, languages: ["es-HN", "es"], place: "America/Tegucigalpa", id: 177 }, { country: "HR", timeZone: "Europe/Zagreb", latitude: 45.8, longitude: 15.9667, languages: ["hr-HR", "hr"], place: "Europe/Zagreb", id: 178 }, { country: "HT", timeZone: "America/Port-au-Prince", latitude: 18.5333, longitude: -72.3333, languages: ["ht-HT", "ht"], place: "America/Port-au-Prince", id: 179 }, { country: "HU", timeZone: "Europe/Budapest", latitude: 47.5, longitude: 19.0833, languages: ["hu-HU", "hu"], place: "Europe/Budapest", id: 180 }, { country: "ID", timeZone: "Asia/Jakarta", latitude: -6.1667, longitude: 106.8, languages: ["id-ID", "id"], place: "Java, Sumatra", id: 181 }, { country: "ID", timeZone: "Asia/Pontianak", latitude: -0.0333, longitude: 109.3333, languages: ["id-ID", "id"], place: "Borneo (west, central)", id: 182 }, { country: "ID", timeZone: "Asia/Makassar", latitude: -5.1167, longitude: 119.4, languages: ["id-ID", "id"], place: "Borneo (east, south), Sulawesi/Celebes, Bali, Nusa Tengarra, Timor (west)", id: 183 }, { country: "ID", timeZone: "Asia/Jayapura", latitude: -2.5333, longitude: 140.7, languages: ["id-ID", "id"], place: "New Guinea (West Papua / Irian Jaya), Malukus/Moluccas", id: 184 }, { country: "IE", timeZone: "Europe/Dublin", latitude: 53.3333, longitude: -6.25, languages: ["en-IE", "en"], place: "Europe/Dublin", id: 185 }, { country: "IL", timeZone: "Asia/Jerusalem", latitude: 31.7806, longitude: 35.2239, languages: ["he-IL", "he"], place: "Asia/Jerusalem", id: 186 }, { country: "IM", timeZone: "Europe/Isle_of_Man", latitude: 54.15, longitude: -4.4667, languages: ["en-IM", "en"], place: "Europe/Isle_of_Man", id: 187 }, { country: "IN", timeZone: "Asia/Kolkata", latitude: 22.5333, longitude: 88.3667, languages: ["hi-IN", "hi"], place: "Asia/Kolkata", id: 188 }, { country: "IO", timeZone: "Indian/Chagos", latitude: -7.3333, longitude: 72.4167, languages: ["en-IO", "en"], place: "Indian/Chagos", id: 189 }, { country: "IQ", timeZone: "Asia/Baghdad", latitude: 33.35, longitude: 44.4167, languages: ["ar-IQ", "ar"], place: "Asia/Baghdad", id: 190 }, { country: "IR", timeZone: "Asia/Tehran", latitude: 35.6667, longitude: 51.4333, languages: ["fa-IR", "fa"], place: "Asia/Tehran", id: 191 }, { country: "IS", timeZone: "Atlantic/Reykjavik", latitude: 64.15, longitude: -21.85, languages: ["is-IS", "is"], place: "Atlantic/Reykjavik", id: 192 }, { country: "IT", timeZone: "Europe/Rome", latitude: 41.9, longitude: 12.4833, languages: ["it-IT", "it"], place: "Europe/Rome", id: 193 }, { country: "JE", timeZone: "Europe/Jersey", latitude: 49.1836, longitude: -2.1067, languages: ["en-JE", "en"], place: "Europe/Jersey", id: 194 }, { country: "JM", timeZone: "America/Jamaica", latitude: 17.9681, longitude: -76.7933, languages: ["en-JM", "en"], place: "America/Jamaica", id: 195 }, { country: "JO", timeZone: "Asia/Amman", latitude: 31.95, longitude: 35.9333, languages: ["ar-JO", "ar"], place: "Asia/Amman", id: 196 }, { country: "JP", timeZone: "Asia/Tokyo", latitude: 35.6544, longitude: 139.7447, languages: ["ja-JP", "ja"], place: "Asia/Tokyo", id: 197 }, { country: "KE", timeZone: "Africa/Nairobi", latitude: -1.2833, longitude: 36.8167, languages: ["sw-KE", "sw"], place: "Africa/Nairobi", id: 198 }, { country: "KG", timeZone: "Asia/Bishkek", latitude: 42.9, longitude: 74.6, languages: ["ky-KG", "ky"], place: "Asia/Bishkek", id: 199 }, { country: "KH", timeZone: "Asia/Phnom_Penh", latitude: 11.55, longitude: 104.9167, languages: ["km-KH", "km"], place: "Asia/Phnom_Penh", id: 200 }, { country: "KI", timeZone: "Pacific/Tarawa", latitude: 1.4167, longitude: 173, languages: ["en-KI", "en"], place: "Gilbert Islands", id: 201 }, { country: "KI", timeZone: "Pacific/Kanton", latitude: -2.7833, longitude: -171.7167, languages: ["en-KI", "en"], place: "Phoenix Islands", id: 202 }, { country: "KI", timeZone: "Pacific/Kiritimati", latitude: 1.8667, longitude: -157.3333, languages: ["en-KI", "en"], place: "Line Islands", id: 203 }, { country: "KM", timeZone: "Indian/Comoro", latitude: -11.6833, longitude: 43.2667, languages: ["ar-KM", "ar"], place: "Indian/Comoro", id: 204 }, { country: "KN", timeZone: "America/St_Kitts", latitude: 17.3, longitude: -62.7167, languages: ["en-KN", "en"], place: "America/St_Kitts", id: 205 }, { country: "KP", timeZone: "Asia/Pyongyang", latitude: 39.0167, longitude: 125.75, languages: ["ko-KP", "ko"], place: "Asia/Pyongyang", id: 206 }, { country: "KR", timeZone: "Asia/Seoul", latitude: 37.55, longitude: 126.9667, languages: ["ko-KR", "ko"], place: "Asia/Seoul", id: 207 }, { country: "KW", timeZone: "Asia/Kuwait", latitude: 29.3333, longitude: 47.9833, languages: ["ar-KW", "ar"], place: "Asia/Kuwait", id: 208 }, { country: "KY", timeZone: "America/Cayman", latitude: 19.3, longitude: -81.3833, languages: ["en-KY", "en"], place: "America/Cayman", id: 209 }, { country: "KZ", timeZone: "Asia/Almaty", latitude: 43.25, longitude: 76.95, languages: ["ru-KZ", "ru"], place: "most of Kazakhstan", id: 210 }, { country: "KZ", timeZone: "Asia/Qyzylorda", latitude: 44.8, longitude: 65.4667, languages: ["ru-KZ", "ru"], place: "Qyzylorda/Kyzylorda/Kzyl-Orda", id: 211 }, { country: "KZ", timeZone: "Asia/Qostanay", latitude: 53.2, longitude: 63.6167, languages: ["ru-KZ", "ru"], place: "Qostanay/Kostanay/Kustanay", id: 212 }, { country: "KZ", timeZone: "Asia/Aqtobe", latitude: 50.2833, longitude: 57.1667, languages: ["ru-KZ", "ru"], place: "Aqtobe/Aktobe", id: 213 }, { country: "KZ", timeZone: "Asia/Aqtau", latitude: 44.5167, longitude: 50.2667, languages: ["ru-KZ", "ru"], place: "Mangghystau/Mankistau", id: 214 }, { country: "KZ", timeZone: "Asia/Atyrau", latitude: 47.1167, longitude: 51.9333, languages: ["ru-KZ", "ru"], place: "Atyrau/Atirau/Gur'yev", id: 215 }, { country: "KZ", timeZone: "Asia/Oral", latitude: 51.2167, longitude: 51.35, languages: ["ru-KZ", "ru"], place: "West Kazakhstan", id: 216 }, { country: "LA", timeZone: "Asia/Vientiane", latitude: 17.9667, longitude: 102.6, languages: ["lo-LA", "lo"], place: "Asia/Vientiane", id: 217 }, { country: "LB", timeZone: "Asia/Beirut", latitude: 33.8833, longitude: 35.5, languages: ["ar-LB", "ar"], place: "Asia/Beirut", id: 218 }, { country: "LC", timeZone: "America/St_Lucia", latitude: 14.0167, longitude: -61, languages: ["en-LC", "en"], place: "America/St_Lucia", id: 219 }, { country: "LI", timeZone: "Europe/Vaduz", latitude: 47.15, longitude: 9.5167, languages: ["de-LI", "de"], place: "Europe/Vaduz", id: 220 }, { country: "LK", timeZone: "Asia/Colombo", latitude: 6.9333, longitude: 79.85, languages: ["si-LK", "si"], place: "Asia/Colombo", id: 221 }, { country: "LR", timeZone: "Africa/Monrovia", latitude: 6.3, longitude: -10.7833, languages: ["en-LR", "en"], place: "Africa/Monrovia", id: 222 }, { country: "LS", timeZone: "Africa/Maseru", latitude: -29.4667, longitude: 27.5, languages: ["st-LS", "st"], place: "Africa/Maseru", id: 223 }, { country: "LT", timeZone: "Europe/Vilnius", latitude: 54.6833, longitude: 25.3167, languages: ["lt-LT", "lt"], place: "Europe/Vilnius", id: 224 }, { country: "LU", timeZone: "Europe/Luxembourg", latitude: 49.6, longitude: 6.15, languages: ["fr-LU", "fr"], place: "Europe/Luxembourg", id: 225 }, { country: "LV", timeZone: "Europe/Riga", latitude: 56.95, longitude: 24.1, languages: ["lv-LV", "lv"], place: "Europe/Riga", id: 226 }, { country: "LY", timeZone: "Africa/Tripoli", latitude: 32.9, longitude: 13.1833, languages: ["ar-LY", "ar"], place: "Africa/Tripoli", id: 227 }, { country: "MA", timeZone: "Africa/Casablanca", latitude: 33.65, longitude: -7.5833, languages: ["ar-MA", "ar"], place: "Africa/Casablanca", id: 228 }, { country: "MC", timeZone: "Europe/Monaco", latitude: 43.7, longitude: 7.3833, languages: ["fr-MC", "fr"], place: "Europe/Monaco", id: 229 }, { country: "MD", timeZone: "Europe/Chisinau", latitude: 47, longitude: 28.8333, languages: ["ro-MD", "ro"], place: "Europe/Chisinau", id: 230 }, { country: "ME", timeZone: "Europe/Podgorica", latitude: 42.4333, longitude: 19.2667, languages: ["sr-ME", "sr"], place: "Europe/Podgorica", id: 231 }, { country: "MF", timeZone: "America/Marigot", latitude: 18.0667, longitude: -63.0833, languages: ["fr-MF", "fr"], place: "America/Marigot", id: 232 }, { country: "MG", timeZone: "Indian/Antananarivo", latitude: -18.9167, longitude: 47.5167, languages: ["mg-MG", "mg"], place: "Indian/Antananarivo", id: 233 }, { country: "MH", timeZone: "Pacific/Majuro", latitude: 7.15, longitude: 171.2, languages: ["en-MH", "en"], place: "most of Marshall Islands", id: 234 }, { country: "MH", timeZone: "Pacific/Kwajalein", latitude: 9.0833, longitude: 167.3333, languages: ["en-MH", "en"], place: "Kwajalein", id: 235 }, { country: "MK", timeZone: "Europe/Skopje", latitude: 41.9833, longitude: 21.4333, languages: ["mk-MK", "mk"], place: "Europe/Skopje", id: 236 }, { country: "ML", timeZone: "Africa/Bamako", latitude: 12.65, longitude: -8, languages: ["bm-ML", "bm"], place: "Africa/Bamako", id: 237 }, { country: "MM", timeZone: "Asia/Yangon", latitude: 16.7833, longitude: 96.1667, languages: ["my-MM", "my"], place: "Asia/Yangon", id: 238 }, { country: "MN", timeZone: "Asia/Ulaanbaatar", latitude: 47.9167, longitude: 106.8833, languages: ["mn-MN", "mn"], place: "most of Mongolia", id: 239 }, { country: "MN", timeZone: "Asia/Hovd", latitude: 48.0167, longitude: 91.65, languages: ["mn-MN", "mn"], place: "Bayan-Olgii, Hovd, Uvs", id: 240 }, { country: "MO", timeZone: "Asia/Macau", latitude: 22.1972, longitude: 113.5417, languages: ["zh-MO", "zh"], place: "Asia/Macau", id: 241 }, { country: "MP", timeZone: "Pacific/Saipan", latitude: 15.2, longitude: 145.75, languages: ["en-MP", "en"], place: "Pacific/Saipan", id: 242 }, { country: "MQ", timeZone: "America/Martinique", latitude: 14.6, longitude: -61.0833, languages: ["fr-MQ", "fr"], place: "America/Martinique", id: 243 }, { country: "MR", timeZone: "Africa/Nouakchott", latitude: 18.1, longitude: -15.95, languages: ["ar-MR", "ar"], place: "Africa/Nouakchott", id: 244 }, { country: "MS", timeZone: "America/Montserrat", latitude: 16.7167, longitude: -62.2167, languages: ["en-MS", "en"], place: "America/Montserrat", id: 245 }, { country: "MT", timeZone: "Europe/Malta", latitude: 35.9, longitude: 14.5167, languages: ["mt-MT", "mt"], place: "Europe/Malta", id: 246 }, { country: "MU", timeZone: "Indian/Mauritius", latitude: -20.1667, longitude: 57.5, languages: ["fr-MU", "fr"], place: "Indian/Mauritius", id: 247 }, { country: "MV", timeZone: "Indian/Maldives", latitude: 4.1667, longitude: 73.5, languages: ["dv-MV", "dv"], place: "Indian/Maldives", id: 248 }, { country: "MW", timeZone: "Africa/Blantyre", latitude: -15.7833, longitude: 35, languages: ["en-MW", "en"], place: "Africa/Blantyre", id: 249 }, { country: "MX", timeZone: "America/Mexico_City", latitude: 19.4, longitude: -99.15, languages: ["es-MX", "es"], place: "Central Mexico", id: 250 }, { country: "MX", timeZone: "America/Cancun", latitude: 21.0833, longitude: -86.7667, languages: ["es-MX", "es"], place: "Quintana Roo", id: 251 }, { country: "MX", timeZone: "America/Merida", latitude: 20.9667, longitude: -89.6167, languages: ["es-MX", "es"], place: "Campeche, Yucatan", id: 252 }, { country: "MX", timeZone: "America/Monterrey", latitude: 25.6667, longitude: -100.3167, languages: ["es-MX", "es"], place: "Durango; Coahuila, Nuevo Leon, Tamaulipas (most areas)", id: 253 }, { country: "MX", timeZone: "America/Matamoros", latitude: 25.8333, longitude: -97.5, languages: ["es-MX", "es"], place: "Coahuila, Nuevo Leon, Tamaulipas (US border)", id: 254 }, { country: "MX", timeZone: "America/Chihuahua", latitude: 28.6333, longitude: -106.0833, languages: ["es-MX", "es"], place: "Chihuahua (most areas)", id: 255 }, { country: "MX", timeZone: "America/Ciudad_Juarez", latitude: 31.7333, longitude: -106.4833, languages: ["es-MX", "es"], place: "Chihuahua (US border - west)", id: 256 }, { country: "MX", timeZone: "America/Ojinaga", latitude: 29.5667, longitude: -104.4167, languages: ["es-MX", "es"], place: "Chihuahua (US border - east)", id: 257 }, { country: "MX", timeZone: "America/Mazatlan", latitude: 23.2167, longitude: -106.4167, languages: ["es-MX", "es"], place: "Baja California Sur, Nayarit (most areas), Sinaloa", id: 258 }, { country: "MX", timeZone: "America/Bahia_Banderas", latitude: 20.8, longitude: -105.25, languages: ["es-MX", "es"], place: "Bahia de Banderas", id: 259 }, { country: "MX", timeZone: "America/Hermosillo", latitude: 29.0667, longitude: -110.9667, languages: ["es-MX", "es"], place: "Sonora", id: 260 }, { country: "MX", timeZone: "America/Tijuana", latitude: 32.5333, longitude: -117.0167, languages: ["es-MX", "es"], place: "Baja California", id: 261 }, { country: "MY", timeZone: "Asia/Kuala_Lumpur", latitude: 3.1667, longitude: 101.7, languages: ["ms-MY", "ms"], place: "Malaysia (peninsula)", id: 262 }, { country: "MY", timeZone: "Asia/Kuching", latitude: 1.55, longitude: 110.3333, languages: ["ms-MY", "ms"], place: "Sabah, Sarawak", id: 263 }, { country: "MZ", timeZone: "Africa/Maputo", latitude: -25.9667, longitude: 32.5833, languages: ["pt-MZ", "pt"], place: "Africa/Maputo", id: 264 }, { country: "NA", timeZone: "Africa/Windhoek", latitude: -22.5667, longitude: 17.1, languages: ["af-NA", "af"], place: "Africa/Windhoek", id: 265 }, { country: "NC", timeZone: "Pacific/Noumea", latitude: -22.2667, longitude: 166.45, languages: ["fr-NC", "fr"], place: "Pacific/Noumea", id: 266 }, { country: "NE", timeZone: "Africa/Niamey", latitude: 13.5167, longitude: 2.1167, languages: ["ha-NE", "ha"], place: "Africa/Niamey", id: 267 }, { country: "NF", timeZone: "Pacific/Norfolk", latitude: -29.05, longitude: 167.9667, languages: ["en-NF", "en"], place: "Pacific/Norfolk", id: 268 }, { country: "NG", timeZone: "Africa/Lagos", latitude: 6.45, longitude: 3.4, languages: ["en-NG", "en"], place: "Africa/Lagos", id: 269 }, { country: "NI", timeZone: "America/Managua", latitude: 12.15, longitude: -86.2833, languages: ["es-NI", "es"], place: "America/Managua", id: 270 }, { country: "NL", timeZone: "Europe/Amsterdam", latitude: 52.3667, longitude: 4.9, languages: ["nl-NL", "nl"], place: "Europe/Amsterdam", id: 271 }, { country: "NO", timeZone: "Europe/Oslo", latitude: 59.9167, longitude: 10.75, languages: ["nb-NO", "nb"], place: "Europe/Oslo", id: 272 }, { country: "NP", timeZone: "Asia/Kathmandu", latitude: 27.7167, longitude: 85.3167, languages: ["ne-NP", "ne"], place: "Asia/Kathmandu", id: 273 }, { country: "NR", timeZone: "Pacific/Nauru", latitude: -0.5167, longitude: 166.9167, languages: ["en-NR", "en"], place: "Pacific/Nauru", id: 274 }, { country: "NU", timeZone: "Pacific/Niue", latitude: -19.0167, longitude: -169.9167, languages: ["en-NU", "en"], place: "Pacific/Niue", id: 275 }, { country: "NZ", timeZone: "Pacific/Auckland", latitude: -36.8667, longitude: 174.7667, languages: ["en-NZ", "en"], place: "most of New Zealand", id: 276 }, { country: "NZ", timeZone: "Pacific/Chatham", latitude: -43.95, longitude: -176.55, languages: ["en-NZ", "en"], place: "Chatham Islands", id: 277 }, { country: "OM", timeZone: "Asia/Muscat", latitude: 23.6, longitude: 58.5833, languages: ["ar-OM", "ar"], place: "Asia/Muscat", id: 278 }, { country: "PA", timeZone: "America/Panama", latitude: 8.9667, longitude: -79.5333, languages: ["es-PA", "es"], place: "America/Panama", id: 279 }, { country: "PE", timeZone: "America/Lima", latitude: -12.05, longitude: -77.05, languages: ["es-PE", "es"], place: "America/Lima", id: 280 }, { country: "PF", timeZone: "Pacific/Tahiti", latitude: -17.5333, longitude: -149.5667, languages: ["fr-PF", "fr"], place: "Society Islands", id: 281 }, { country: "PF", timeZone: "Pacific/Marquesas", latitude: -9, longitude: -139.5, languages: ["fr-PF", "fr"], place: "Marquesas Islands", id: 282 }, { country: "PF", timeZone: "Pacific/Gambier", latitude: -23.1333, longitude: -134.95, languages: ["fr-PF", "fr"], place: "Gambier Islands", id: 283 }, { country: "PG", timeZone: "Pacific/Port_Moresby", latitude: -9.5, longitude: 147.1667, languages: ["tpi-PG", "tpi"], place: "most of Papua New Guinea", id: 284 }, { country: "PG", timeZone: "Pacific/Bougainville", latitude: -6.2167, longitude: 155.5667, languages: ["tpi-PG", "tpi"], place: "Bougainville", id: 285 }, { country: "PH", timeZone: "Asia/Manila", latitude: 14.5867, longitude: 120.9678, languages: ["fil-PH", "fil"], place: "Asia/Manila", id: 286 }, { country: "PK", timeZone: "Asia/Karachi", latitude: 24.8667, longitude: 67.05, languages: ["ur-PK", "ur"], place: "Asia/Karachi", id: 287 }, { country: "PL", timeZone: "Europe/Warsaw", latitude: 52.25, longitude: 21, languages: ["pl-PL", "pl"], place: "Europe/Warsaw", id: 288 }, { country: "PM", timeZone: "America/Miquelon", latitude: 47.05, longitude: -56.3333, languages: ["fr-PM", "fr"], place: "America/Miquelon", id: 289 }, { country: "PN", timeZone: "Pacific/Pitcairn", latitude: -25.0667, longitude: -130.0833, languages: ["en-PN", "en"], place: "Pacific/Pitcairn", id: 290 }, { country: "PR", timeZone: "America/Puerto_Rico", latitude: 18.4683, longitude: -66.1061, languages: ["es-PR", "es"], place: "America/Puerto_Rico", id: 291 }, { country: "PS", timeZone: "Asia/Gaza", latitude: 31.5, longitude: 34.4667, languages: ["ar-PS", "ar"], place: "Gaza Strip", id: 292 }, { country: "PS", timeZone: "Asia/Hebron", latitude: 31.5333, longitude: 35.095, languages: ["ar-PS", "ar"], place: "West Bank", id: 293 }, { country: "PT", timeZone: "Europe/Lisbon", latitude: 38.7167, longitude: -9.1333, languages: ["pt-PT", "pt"], place: "Portugal (mainland)", id: 294 }, { country: "PT", timeZone: "Atlantic/Madeira", latitude: 32.6333, longitude: -16.9, languages: ["pt-PT", "pt"], place: "Madeira Islands", id: 295 }, { country: "PT", timeZone: "Atlantic/Azores", latitude: 37.7333, longitude: -25.6667, languages: ["pt-PT", "pt"], place: "Azores", id: 296 }, { country: "PW", timeZone: "Pacific/Palau", latitude: 7.3333, longitude: 134.4833, languages: ["pau-PW", "pau"], place: "Pacific/Palau", id: 297 }, { country: "PY", timeZone: "America/Asuncion", latitude: -25.2667, longitude: -57.6667, languages: ["gn-PY", "gn"], place: "America/Asuncion", id: 298 }, { country: "QA", timeZone: "Asia/Qatar", latitude: 25.2833, longitude: 51.5333, languages: ["ar-QA", "ar"], place: "Asia/Qatar", id: 299 }, { country: "RE", timeZone: "Indian/Reunion", latitude: -20.8667, longitude: 55.4667, languages: ["fr-RE", "fr"], place: "Indian/Reunion", id: 300 }, { country: "RO", timeZone: "Europe/Bucharest", latitude: 44.4333, longitude: 26.1, languages: ["ro-RO", "ro"], place: "Europe/Bucharest", id: 301 }, { country: "RS", timeZone: "Europe/Belgrade", latitude: 44.8333, longitude: 20.5, languages: ["sr-RS", "sr"], place: "Europe/Belgrade", id: 302 }, { country: "RU", timeZone: "Europe/Kaliningrad", latitude: 54.7167, longitude: 20.5, languages: ["ru-RU", "ru"], place: "MSK-01 - Kaliningrad", id: 303 }, { country: "RU", timeZone: "Europe/Moscow", latitude: 55.7558, longitude: 37.6178, languages: ["ru-RU", "ru"], place: "MSK+00 - Moscow area", id: 304 }, { country: "UA", timeZone: "Europe/Simferopol", latitude: 44.95, longitude: 34.1, languages: ["uk-UA", "uk"], place: "Crimea", id: 305 }, { country: "RU", timeZone: "Europe/Kirov", latitude: 58.6, longitude: 49.65, languages: ["ru-RU", "ru"], place: "MSK+00 - Kirov", id: 306 }, { country: "RU", timeZone: "Europe/Volgograd", latitude: 48.7333, longitude: 44.4167, languages: ["ru-RU", "ru"], place: "MSK+00 - Volgograd", id: 307 }, { country: "RU", timeZone: "Europe/Astrakhan", latitude: 46.35, longitude: 48.05, languages: ["ru-RU", "ru"], place: "MSK+01 - Astrakhan", id: 308 }, { country: "RU", timeZone: "Europe/Saratov", latitude: 51.5667, longitude: 46.0333, languages: ["ru-RU", "ru"], place: "MSK+01 - Saratov", id: 309 }, { country: "RU", timeZone: "Europe/Ulyanovsk", latitude: 54.3333, longitude: 48.4, languages: ["ru-RU", "ru"], place: "MSK+01 - Ulyanovsk", id: 310 }, { country: "RU", timeZone: "Europe/Samara", latitude: 53.2, longitude: 50.15, languages: ["ru-RU", "ru"], place: "MSK+01 - Samara, Udmurtia", id: 311 }, { country: "RU", timeZone: "Asia/Yekaterinburg", latitude: 56.85, longitude: 60.6, languages: ["ru-RU", "ru"], place: "MSK+02 - Urals", id: 312 }, { country: "RU", timeZone: "Asia/Omsk", latitude: 55, longitude: 73.4, languages: ["ru-RU", "ru"], place: "MSK+03 - Omsk", id: 313 }, { country: "RU", timeZone: "Asia/Novosibirsk", latitude: 55.0333, longitude: 82.9167, languages: ["ru-RU", "ru"], place: "MSK+04 - Novosibirsk", id: 314 }, { country: "RU", timeZone: "Asia/Barnaul", latitude: 53.3667, longitude: 83.75, languages: ["ru-RU", "ru"], place: "MSK+04 - Altai", id: 315 }, { country: "RU", timeZone: "Asia/Tomsk", latitude: 56.5, longitude: 84.9667, languages: ["ru-RU", "ru"], place: "MSK+04 - Tomsk", id: 316 }, { country: "RU", timeZone: "Asia/Novokuznetsk", latitude: 53.75, longitude: 87.1167, languages: ["ru-RU", "ru"], place: "MSK+04 - Kemerovo", id: 317 }, { country: "RU", timeZone: "Asia/Krasnoyarsk", latitude: 56.0167, longitude: 92.8333, languages: ["ru-RU", "ru"], place: "MSK+04 - Krasnoyarsk area", id: 318 }, { country: "RU", timeZone: "Asia/Irkutsk", latitude: 52.2667, longitude: 104.3333, languages: ["ru-RU", "ru"], place: "MSK+05 - Irkutsk, Buryatia", id: 319 }, { country: "RU", timeZone: "Asia/Chita", latitude: 52.05, longitude: 113.4667, languages: ["ru-RU", "ru"], place: "MSK+06 - Zabaykalsky", id: 320 }, { country: "RU", timeZone: "Asia/Yakutsk", latitude: 62, longitude: 129.6667, languages: ["ru-RU", "ru"], place: "MSK+06 - Lena River", id: 321 }, { country: "RU", timeZone: "Asia/Khandyga", latitude: 62.6564, longitude: 135.5539, languages: ["ru-RU", "ru"], place: "MSK+06 - Tomponsky, Ust-Maysky", id: 322 }, { country: "RU", timeZone: "Asia/Vladivostok", latitude: 43.1667, longitude: 131.9333, languages: ["ru-RU", "ru"], place: "MSK+07 - Amur River", id: 323 }, { country: "RU", timeZone: "Asia/Ust-Nera", latitude: 64.5603, longitude: 143.2267, languages: ["ru-RU", "ru"], place: "MSK+07 - Oymyakonsky", id: 324 }, { country: "RU", timeZone: "Asia/Magadan", latitude: 59.5667, longitude: 150.8, languages: ["ru-RU", "ru"], place: "MSK+08 - Magadan", id: 325 }, { country: "RU", timeZone: "Asia/Sakhalin", latitude: 46.9667, longitude: 142.7, languages: ["ru-RU", "ru"], place: "MSK+08 - Sakhalin Island", id: 326 }, { country: "RU", timeZone: "Asia/Srednekolymsk", latitude: 67.4667, longitude: 153.7167, languages: ["ru-RU", "ru"], place: "MSK+08 - Sakha (E), N Kuril Is", id: 327 }, { country: "RU", timeZone: "Asia/Kamchatka", latitude: 53.0167, longitude: 158.65, languages: ["ru-RU", "ru"], place: "MSK+09 - Kamchatka", id: 328 }, { country: "RU", timeZone: "Asia/Anadyr", latitude: 64.75, longitude: 177.4833, languages: ["ru-RU", "ru"], place: "MSK+09 - Bering Sea", id: 329 }, { country: "RW", timeZone: "Africa/Kigali", latitude: -1.95, longitude: 30.0667, languages: ["rw-RW", "rw"], place: "Africa/Kigali", id: 330 }, { country: "SA", timeZone: "Asia/Riyadh", latitude: 24.6333, longitude: 46.7167, languages: ["ar-SA", "ar"], place: "Asia/Riyadh", id: 331 }, { country: "SB", timeZone: "Pacific/Guadalcanal", latitude: -9.5333, longitude: 160.2, languages: ["en-SB", "en"], place: "Pacific/Guadalcanal", id: 332 }, { country: "SC", timeZone: "Indian/Mahe", latitude: -4.6667, longitude: 55.4667, languages: ["fr-SC", "fr"], place: "Indian/Mahe", id: 333 }, { country: "SD", timeZone: "Africa/Khartoum", latitude: 15.6, longitude: 32.5333, languages: ["ar-SD", "ar"], place: "Africa/Khartoum", id: 334 }, { country: "SE", timeZone: "Europe/Stockholm", latitude: 59.3333, longitude: 18.05, languages: ["sv-SE", "sv"], place: "Europe/Stockholm", id: 335 }, { country: "SG", timeZone: "Asia/Singapore", latitude: 1.2833, longitude: 103.85, languages: ["en-SG", "en"], place: "Asia/Singapore", id: 336 }, { country: "SH", timeZone: "Atlantic/St_Helena", latitude: -15.9167, longitude: -5.7, languages: ["en-SH", "en"], place: "Atlantic/St_Helena", id: 337 }, { country: "SI", timeZone: "Europe/Ljubljana", latitude: 46.05, longitude: 14.5167, languages: ["sl-SI", "sl"], place: "Europe/Ljubljana", id: 338 }, { country: "SJ", timeZone: "Arctic/Longyearbyen", latitude: 78, longitude: 16, languages: ["nb-SJ", "nb"], place: "Arctic/Longyearbyen", id: 339 }, { country: "SK", timeZone: "Europe/Bratislava", latitude: 48.15, longitude: 17.1167, languages: ["sk-SK", "sk"], place: "Europe/Bratislava", id: 340 }, { country: "SL", timeZone: "Africa/Freetown", latitude: 8.5, longitude: -13.25, languages: ["en-SL", "en"], place: "Africa/Freetown", id: 341 }, { country: "SM", timeZone: "Europe/San_Marino", latitude: 43.9167, longitude: 12.4667, languages: ["it-SM", "it"], place: "Europe/San_Marino", id: 342 }, { country: "SN", timeZone: "Africa/Dakar", latitude: 14.6667, longitude: -17.4333, languages: ["wo-SN", "wo"], place: "Africa/Dakar", id: 343 }, { country: "SO", timeZone: "Africa/Mogadishu", latitude: 2.0667, longitude: 45.3667, languages: ["so-SO", "so"], place: "Africa/Mogadishu", id: 344 }, { country: "SR", timeZone: "America/Paramaribo", latitude: 5.8333, longitude: -55.1667, languages: ["nl-SR", "nl"], place: "America/Paramaribo", id: 345 }, { country: "SS", timeZone: "Africa/Juba", latitude: 4.85, longitude: 31.6167, languages: ["ar-SS", "ar"], place: "Africa/Juba", id: 346 }, { country: "ST", timeZone: "Africa/Sao_Tome", latitude: 0.3333, longitude: 6.7333, languages: ["pt-ST", "pt"], place: "Africa/Sao_Tome", id: 347 }, { country: "SV", timeZone: "America/El_Salvador", latitude: 13.7, longitude: -89.2, languages: ["es-SV", "es"], place: "America/El_Salvador", id: 348 }, { country: "SX", timeZone: "America/Lower_Princes", latitude: 18.0514, longitude: -63.0472, languages: ["en-SX", "en"], place: "America/Lower_Princes", id: 349 }, { country: "SY", timeZone: "Asia/Damascus", latitude: 33.5, longitude: 36.3, languages: ["ar-SY", "ar"], place: "Asia/Damascus", id: 350 }, { country: "SZ", timeZone: "Africa/Mbabane", latitude: -26.3, longitude: 31.1, languages: ["en-SZ", "en"], place: "Africa/Mbabane", id: 351 }, { country: "TC", timeZone: "America/Grand_Turk", latitude: 21.4667, longitude: -71.1333, languages: ["en-TC", "en"], place: "America/Grand_Turk", id: 352 }, { country: "TD", timeZone: "Africa/Ndjamena", latitude: 12.1167, longitude: 15.05, languages: ["ar-TD", "ar"], place: "Africa/Ndjamena", id: 353 }, { country: "TF", timeZone: "Indian/Kerguelen", latitude: -49.3528, longitude: 70.2175, languages: ["fr-TF", "fr"], place: "Indian/Kerguelen", id: 354 }, { country: "TG", timeZone: "Africa/Lome", latitude: 6.1333, longitude: 1.2167, languages: ["fr-TG", "fr"], place: "Africa/Lome", id: 355 }, { country: "TH", timeZone: "Asia/Bangkok", latitude: 13.75, longitude: 100.5167, languages: ["th-TH", "th"], place: "Asia/Bangkok", id: 356 }, { country: "TJ", timeZone: "Asia/Dushanbe", latitude: 38.5833, longitude: 68.8, languages: ["tg-TJ", "tg"], place: "Asia/Dushanbe", id: 357 }, { country: "TK", timeZone: "Pacific/Fakaofo", latitude: -9.3667, longitude: -171.2333, languages: ["tkl-TK", "tkl"], place: "Pacific/Fakaofo", id: 358 }, { country: "TL", timeZone: "Asia/Dili", latitude: -8.55, longitude: 125.5833, languages: ["pt-TL", "pt"], place: "Asia/Dili", id: 359 }, { country: "TM", timeZone: "Asia/Ashgabat", latitude: 37.95, longitude: 58.3833, languages: ["tk-TM", "tk"], place: "Asia/Ashgabat", id: 360 }, { country: "TN", timeZone: "Africa/Tunis", latitude: 36.8, longitude: 10.1833, languages: ["ar-TN", "ar"], place: "Africa/Tunis", id: 361 }, { country: "TO", timeZone: "Pacific/Tongatapu", latitude: -21.1333, longitude: -175.2, languages: ["to-TO", "to"], place: "Pacific/Tongatapu", id: 362 }, { country: "TR", timeZone: "Europe/Istanbul", latitude: 41.0167, longitude: 28.9667, languages: ["tr-TR", "tr"], place: "Europe/Istanbul", id: 363 }, { country: "TT", timeZone: "America/Port_of_Spain", latitude: 10.65, longitude: -61.5167, languages: ["en-TT", "en"], place: "America/Port_of_Spain", id: 364 }, { country: "TV", timeZone: "Pacific/Funafuti", latitude: -8.5167, longitude: 179.2167, languages: ["tvl-TV", "tvl"], place: "Pacific/Funafuti", id: 365 }, { country: "TW", timeZone: "Asia/Taipei", latitude: 25.05, longitude: 121.5, languages: ["zh-TW", "zh"], place: "Asia/Taipei", id: 366 }, { country: "TZ", timeZone: "Africa/Dar_es_Salaam", latitude: -6.8, longitude: 39.2833, languages: ["sw-TZ", "sw"], place: "Africa/Dar_es_Salaam", id: 367 }, { country: "UA", timeZone: "Europe/Kyiv", latitude: 50.4333, longitude: 30.5167, languages: ["uk-UA", "uk"], place: "most of Ukraine", id: 368 }, { country: "UG", timeZone: "Africa/Kampala", latitude: 0.3167, longitude: 32.4167, languages: ["sw-UG", "sw"], place: "Africa/Kampala", id: 369 }, { country: "UM", timeZone: "Pacific/Midway", latitude: 28.2167, longitude: -177.3667, languages: ["en-UM", "en"], place: "Midway Islands", id: 370 }, { country: "UM", timeZone: "Pacific/Wake", latitude: 19.2833, longitude: 166.6167, languages: ["en-UM", "en"], place: "Wake Island", id: 371 }, { country: "US", timeZone: "America/New_York", latitude: 40.7142, longitude: -74.0064, languages: ["en-US", "en"], place: "Eastern (most areas)", id: 372 }, { country: "US", timeZone: "America/Detroit", latitude: 42.3314, longitude: -83.0458, languages: ["en-US", "en"], place: "Eastern - MI (most areas)", id: 373 }, { country: "US", timeZone: "America/Kentucky/Louisville", latitude: 38.2542, longitude: -85.7594, languages: ["en-US", "en"], place: "Eastern - KY (Louisville area)", id: 374 }, { country: "US", timeZone: "America/Kentucky/Monticello", latitude: 36.8297, longitude: -84.8492, languages: ["en-US", "en"], place: "Eastern - KY (Wayne)", id: 375 }, { country: "US", timeZone: "America/Indiana/Indianapolis", latitude: 39.7683, longitude: -86.1581, languages: ["en-US", "en"], place: "Eastern - IN (most areas)", id: 376 }, { country: "US", timeZone: "America/Indiana/Vincennes", latitude: 38.6772, longitude: -87.5286, languages: ["en-US", "en"], place: "Eastern - IN (Da, Du, K, Mn)", id: 377 }, { country: "US", timeZone: "America/Indiana/Winamac", latitude: 41.0514, longitude: -86.6031, languages: ["en-US", "en"], place: "Eastern - IN (Pulaski)", id: 378 }, { country: "US", timeZone: "America/Indiana/Marengo", latitude: 38.3756, longitude: -86.3447, languages: ["en-US", "en"], place: "Eastern - IN (Crawford)", id: 379 }, { country: "US", timeZone: "America/Indiana/Petersburg", latitude: 38.4919, longitude: -87.2786, languages: ["en-US", "en"], place: "Eastern - IN (Pike)", id: 380 }, { country: "US", timeZone: "America/Indiana/Vevay", latitude: 38.7478, longitude: -85.0672, languages: ["en-US", "en"], place: "Eastern - IN (Switzerland)", id: 381 }, { country: "US", timeZone: "America/Chicago", latitude: 41.85, longitude: -87.65, languages: ["en-US", "en"], place: "Central (most areas)", id: 382 }, { country: "US", timeZone: "America/Indiana/Tell_City", latitude: 37.9531, longitude: -86.7614, languages: ["en-US", "en"], place: "Central - IN (Perry)", id: 383 }, { country: "US", timeZone: "America/Indiana/Knox", latitude: 41.2958, longitude: -86.625, languages: ["en-US", "en"], place: "Central - IN (Starke)", id: 384 }, { country: "US", timeZone: "America/Menominee", latitude: 45.1078, longitude: -87.6142, languages: ["en-US", "en"], place: "Central - MI (Wisconsin border)", id: 385 }, { country: "US", timeZone: "America/North_Dakota/Center", latitude: 47.1164, longitude: -101.2992, languages: ["en-US", "en"], place: "Central - ND (Oliver)", id: 386 }, { country: "US", timeZone: "America/North_Dakota/New_Salem", latitude: 46.845, longitude: -101.4108, languages: ["en-US", "en"], place: "Central - ND (Morton rural)", id: 387 }, { country: "US", timeZone: "America/North_Dakota/Beulah", latitude: 47.2642, longitude: -101.7778, languages: ["en-US", "en"], place: "Central - ND (Mercer)", id: 388 }, { country: "US", timeZone: "America/Denver", latitude: 39.7392, longitude: -104.9842, languages: ["en-US", "en"], place: "Mountain (most areas)", id: 389 }, { country: "US", timeZone: "America/Boise", latitude: 43.6136, longitude: -116.2025, languages: ["en-US", "en"], place: "Mountain - ID (south), OR (east)", id: 390 }, { country: "US", timeZone: "America/Phoenix", latitude: 33.4483, longitude: -112.0733, languages: ["en-US", "en"], place: "MST - AZ (except Navajo)", id: 391 }, { country: "US", timeZone: "America/Los_Angeles", latitude: 34.0522, longitude: -118.2428, languages: ["en-US", "en"], place: "Pacific", id: 392 }, { country: "US", timeZone: "America/Anchorage", latitude: 61.2181, longitude: -149.9003, languages: ["en-US", "en"], place: "Alaska (most areas)", id: 393 }, { country: "US", timeZone: "America/Juneau", latitude: 58.3019, longitude: -134.4197, languages: ["en-US", "en"], place: "Alaska - Juneau area", id: 394 }, { country: "US", timeZone: "America/Sitka", latitude: 57.1764, longitude: -135.3019, languages: ["en-US", "en"], place: "Alaska - Sitka area", id: 395 }, { country: "US", timeZone: "America/Metlakatla", latitude: 55.1269, longitude: -131.5764, languages: ["en-US", "en"], place: "Alaska - Annette Island", id: 396 }, { country: "US", timeZone: "America/Yakutat", latitude: 59.5469, longitude: -139.7272, languages: ["en-US", "en"], place: "Alaska - Yakutat", id: 397 }, { country: "US", timeZone: "America/Nome", latitude: 64.5011, longitude: -165.4064, languages: ["en-US", "en"], place: "Alaska (west)", id: 398 }, { country: "US", timeZone: "America/Adak", latitude: 51.88, longitude: -176.6581, languages: ["en-US", "en"], place: "Alaska - western Aleutians", id: 399 }, { country: "US", timeZone: "Pacific/Honolulu", latitude: 21.3069, longitude: -157.8583, languages: ["en-US", "en"], place: "Hawaii", id: 400 }, { country: "UY", timeZone: "America/Montevideo", latitude: -34.9092, longitude: -56.2125, languages: ["es-UY", "es"], place: "America/Montevideo", id: 401 }, { country: "UZ", timeZone: "Asia/Samarkand", latitude: 39.6667, longitude: 66.8, languages: ["uz-UZ", "uz"], place: "Uzbekistan (west)", id: 402 }, { country: "UZ", timeZone: "Asia/Tashkent", latitude: 41.3333, longitude: 69.3, languages: ["uz-UZ", "uz"], place: "Uzbekistan (east)", id: 403 }, { country: "VA", timeZone: "Europe/Vatican", latitude: 41.9022, longitude: 12.4531, languages: ["it-VA", "it"], place: "Europe/Vatican", id: 404 }, { country: "VC", timeZone: "America/St_Vincent", latitude: 13.15, longitude: -61.2333, languages: ["en-VC", "en"], place: "America/St_Vincent", id: 405 }, { country: "VE", timeZone: "America/Caracas", latitude: 10.5, longitude: -66.9333, languages: ["es-VE", "es"], place: "America/Caracas", id: 406 }, { country: "VG", timeZone: "America/Tortola", latitude: 18.45, longitude: -64.6167, languages: ["en-VG", "en"], place: "America/Tortola", id: 407 }, { country: "VI", timeZone: "America/St_Thomas", latitude: 18.35, longitude: -64.9333, languages: ["en-VI", "en"], place: "America/St_Thomas", id: 408 }, { country: "VN", timeZone: "Asia/Ho_Chi_Minh", latitude: 10.75, longitude: 106.6667, languages: ["vi-VN", "vi"], place: "Asia/Ho_Chi_Minh", id: 409 }, { country: "VU", timeZone: "Pacific/Efate", latitude: -17.6667, longitude: 168.4167, languages: ["bi-VU", "bi"], place: "Pacific/Efate", id: 410 }, { country: "WF", timeZone: "Pacific/Wallis", latitude: -13.3, longitude: -176.1667, languages: ["fr-WF", "fr"], place: "Pacific/Wallis", id: 411 }, { country: "WS", timeZone: "Pacific/Apia", latitude: -13.8333, longitude: -171.7333, languages: ["sm-WS", "sm"], place: "Pacific/Apia", id: 412 }, { country: "YE", timeZone: "Asia/Aden", latitude: 12.75, longitude: 45.2, languages: ["ar-YE", "ar"], place: "Asia/Aden", id: 413 }, { country: "YT", timeZone: "Indian/Mayotte", latitude: -12.7833, longitude: 45.2333, languages: ["fr-YT", "fr"], place: "Indian/Mayotte", id: 414 }, { country: "ZA", timeZone: "Africa/Johannesburg", latitude: -26.25, longitude: 28, languages: ["en-ZA", "en"], place: "Africa/Johannesburg", id: 415 }, { country: "ZM", timeZone: "Africa/Lusaka", latitude: -15.4167, longitude: 28.2833, languages: ["en-ZM", "en"], place: "Africa/Lusaka", id: 416 }, { country: "ZW", timeZone: "Africa/Harare", latitude: -17.8333, longitude: 31.05, languages: ["sn-ZW", "sn"], place: "Africa/Harare", id: 417 }];
+
+  // src/ip-profile.ts
+  var REGION_CATALOG = regions_default.map((item) => ({
+    ...item,
+    accuracy: item.accuracy || 5e3
+  }));
+  var PROFILE_TTL = 6 * 60 * 60 * 1e3;
+  function isValidIP(value) {
+    if (typeof value !== "string") return false;
+    const text = value.trim();
+    if (!text || text.length > 45) return false;
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(text)) {
+      return text.split(".").every((part) => Number(part) <= 255 && !(part.length > 1 && part[0] === "0"));
+    }
+    return text.includes(":") && /^[0-9a-fA-F:.]+$/.test(text);
+  }
+  function isValidTimeZone(value) {
+    if (typeof value !== "string" || !value || value.length > 80) return false;
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function findRegion(timeZone, country) {
+    const tz = String(timeZone || "");
+    const cc = String(country || "").toUpperCase();
+    let match = REGION_CATALOG.find((item) => item.timeZone === tz && item.country === cc);
+    if (!match) match = REGION_CATALOG.find((item) => item.timeZone === tz);
+    if (!match && cc) match = REGION_CATALOG.find((item) => item.country === cc);
+    return match || null;
+  }
+  function parseIpLookup(data, now = Date.now()) {
+    if (!data || typeof data !== "object") throw new Error("IP \u67E5\u8BE2\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548");
+    if (data.success === false) throw new Error("IP \u67E5\u8BE2\u5931\u8D25");
+    const ip = typeof data.ip === "string" ? data.ip.trim() : "";
+    if (!isValidIP(ip)) throw new Error("IP \u5730\u5740\u65E0\u6548");
+    const country = typeof data.country_code === "string" ? data.country_code.toUpperCase() : typeof data.countryCode === "string" ? data.countryCode.toUpperCase() : "";
+    const timeZone = data.timezone && typeof data.timezone === "object" ? data.timezone.id : typeof data.timezone === "string" ? data.timezone : "";
+    if (!isValidTimeZone(timeZone)) throw new Error("\u65F6\u533A\u65E0\u6548");
+    const latitude = Number(data.latitude);
+    const longitude = Number(data.longitude);
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      throw new Error("\u5750\u6807\u65E0\u6548");
+    }
+    const region = findRegion(timeZone, country);
+    if (!region) throw new Error("\u6CA1\u6709\u5339\u914D\u7684\u65F6\u533A\u5730\u533A\u914D\u7F6E");
+    return {
+      ip,
+      country,
+      region: typeof data.region === "string" ? data.region : void 0,
+      city: typeof data.city === "string" ? data.city : void 0,
+      timeZone: region.timeZone,
+      languages: [...region.languages],
+      latitude: region.latitude,
+      longitude: region.longitude,
+      accuracy: region.accuracy || 5e3,
+      regionId: region.id,
+      updatedAt: now
+    };
+  }
+  function profileFromStored(value) {
+    try {
+      if (!value || typeof value !== "object") return null;
+      if (!isValidIP(value.ip) || !isValidTimeZone(value.timeZone)) return null;
+      const region = findRegion(value.timeZone, value.country);
+      if (!region) return null;
+      const languages = Array.isArray(value.languages) && value.languages.every((item) => typeof item === "string" && item.length <= 24) && value.languages.length > 0 ? value.languages : region.languages;
+      const latitude = Number(value.latitude);
+      const longitude = Number(value.longitude);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+      const updatedAt = Number(value.updatedAt);
+      if (!Number.isFinite(updatedAt)) return null;
+      return {
+        ...value,
+        country: String(value.country || region.country).toUpperCase(),
+        languages,
+        latitude,
+        longitude,
+        accuracy: Number.isFinite(Number(value.accuracy)) ? Number(value.accuracy) : region.accuracy || 5e3,
+        regionId: Number.isInteger(value.regionId) ? value.regionId : region.id,
+        updatedAt
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // src/profile-store.ts
+  var STATE_KEY = "profileState";
+  var LAST_ATTEMPT_KEY = "profileLastAttempt";
+  var DEFAULT_ENDPOINT = "https://ipwho.is/";
+  var RETRY_COOLDOWN = 10 * 60 * 1e3;
+  var inFlight = null;
+  function readProfileState() {
+    try {
+      const raw = GM_getValue(STATE_KEY, null);
+      if (!raw || typeof raw !== "object") {
+        return { status: "idle", profile: null, checkedAt: 0, error: null };
+      }
+      const profile = profileFromStored(raw.profile);
+      const checkedAt = Number(raw.checkedAt) || 0;
+      if (profile) {
+        return {
+          status: raw.status === "stale" || Date.now() - checkedAt > PROFILE_TTL ? "stale" : "ok",
+          profile,
+          checkedAt,
+          error: typeof raw.error === "string" ? raw.error : null
+        };
+      }
+      return {
+        status: raw.status === "error" ? "error" : "idle",
+        profile: null,
+        checkedAt,
+        error: typeof raw.error === "string" ? raw.error : null
+      };
+    } catch (e) {
+      return { status: "error", profile: null, checkedAt: 0, error: "\u8BFB\u53D6\u914D\u7F6E\u5931\u8D25" };
+    }
+  }
+  function requestJson(url) {
+    return new Promise((resolve, reject) => {
+      try {
+        GM_xmlhttpRequest({
+          method: "GET",
+          url,
+          headers: { Accept: "application/json" },
+          anonymous: true,
+          timeout: 8e3,
+          onload(response) {
+            if (response.status < 200 || response.status >= 300) {
+              reject(new Error("HTTP " + response.status));
+              return;
+            }
+            try {
+              resolve(JSON.parse(response.responseText));
+            } catch (e) {
+              reject(new Error("IP \u67E5\u8BE2\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548"));
+            }
+          },
+          onerror() {
+            reject(new Error("\u7F51\u7EDC\u9519\u8BEF"));
+          },
+          ontimeout() {
+            reject(new Error("\u67E5\u8BE2\u8D85\u65F6"));
+          }
+        });
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+  function refreshProfile() {
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        const endpoint = GM_getValue("ipLookupEndpoint", DEFAULT_ENDPOINT);
+        const response = await requestJson(typeof endpoint === "string" && endpoint ? endpoint : DEFAULT_ENDPOINT);
+        const profile = parseIpLookup(response);
+        const state3 = { status: "ok", profile, checkedAt: Date.now(), error: null };
+        GM_setValue(STATE_KEY, state3);
+        return state3;
+      } catch (e) {
+        const previous = readProfileState();
+        const state3 = {
+          ...previous,
+          status: previous.profile ? "stale" : "error",
+          checkedAt: Date.now(),
+          error: String(e && e.message || e)
+        };
+        GM_setValue(STATE_KEY, state3);
+        return state3;
+      } finally {
+        inFlight = null;
+      }
+    })();
+    return inFlight;
+  }
+  function refreshProfileIfStale(enabled) {
+    if (!enabled) return;
+    try {
+      const state3 = readProfileState();
+      const stale = !state3.profile || state3.status !== "ok" || Date.now() - state3.checkedAt > PROFILE_TTL;
+      if (!stale) return;
+      const last = Number(GM_getValue(LAST_ATTEMPT_KEY, 0)) || 0;
+      if (Date.now() - last < RETRY_COOLDOWN) return;
+      GM_setValue(LAST_ATTEMPT_KEY, Date.now());
+      refreshProfile().catch(() => {
+      });
+    } catch (e) {
+    }
+  }
+
   // src/settings.ts
   var defaults = {
     enabled: true,
@@ -2831,38 +4674,47 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     audio: true,
     fonts: true,
     webrtc: true,
-    diag: false
+    diag: false,
+    ipSpoof: true,
+    uaPreset: "native",
+    blockThirdPartyCookies: false,
+    fixWindowSize: true
   };
   var options = Object.keys(defaults);
+  var booleanOptions = options.filter((key) => key !== "uaPreset");
   function readSettings() {
     const result = { ...defaults };
     for (const key of options) {
       const value = GM_getValue(key, defaults[key]);
-      if (typeof value === "boolean") result[key] = value;
+      if (key === "uaPreset") result.uaPreset = normalizeUAPreset(value);
+      else if (typeof value === "boolean") result[key] = value;
     }
     return result;
   }
-  function saveOption(key, checked) {
-    GM_setValue(key, checked);
+  function saveOption(key, value) {
+    GM_setValue(key, value);
   }
 
   // src/panel.ts
   var labels = {
     enabled: ["\u542F\u7528\u9632\u62A4", "\u8BBE\u7F6E\u9002\u7528\u4E8E\u6240\u6709\u5339\u914D\u7684\u7AD9\u70B9\u3002"],
     canvas: ["Canvas", "\u6BCF\u4E2A\u753B\u5E03\u72EC\u7ACB\u6270\u52A8\uFF0C\u540C\u4E00\u753B\u5E03\u91CD\u590D\u8BFB\u53D6\u4E0E PNG \u5BFC\u51FA\u4FDD\u6301\u4E00\u81F4\u3002"],
-    webgl: ["WebGL", "\u5728\u540C\u54C1\u724C\u3001\u540C\u80FD\u529B\u6863\u4F4D\u5185\u66FF\u6362\u663E\u5361\u578B\u53F7\u3002"],
+    webgl: ["GPU \u6307\u7EB9\uFF08WebGL / WebGPU\uFF09", "\u540C\u54C1\u724C\u3001\u540C\u80FD\u529B\u6863\u4F4D\u5185\u66FF\u6362 GPU \u578B\u53F7\uFF0C\u4E24\u9879 API \u5171\u7528\u540C\u4E00\u8EAB\u4EFD\u3002"],
     audio: ["Audio", "\u6270\u52A8\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\uFF0C\u4FDD\u7559\u64AD\u653E\u6570\u636E\u3002"],
     fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309\u64CD\u4F5C\u7CFB\u7EDF\u9ED8\u8BA4\u5B57\u4F53\u96C6\u5408\u7EDF\u4E00\u68C0\u6D4B\u7ED3\u679C\u3002"],
+    ipSpoof: ["\u65F6\u533A / \u8BED\u8A00 / \u5B9A\u4F4D", "\u6309\u51FA\u53E3 IP \u540C\u6B65\u65F6\u533A\u3001\u8BED\u8A00\u4E0E Geolocation \u4EE3\u8868\u5750\u6807\u3002"],
+    blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u4EC5\u5C4F\u853D\u7B2C\u4E09\u65B9\u5E27\u811A\u672C\u53EF\u89C1 Cookie\uFF1B\u7F51\u7EDC Cookie \u4ECD\u7531\u6D4F\u89C8\u5668\u5904\u7406\u3002"],
+    fixWindowSize: ["\u6821\u6B63\u7A97\u53E3\u5C3A\u5BF8", "\u68C0\u6D4B\u5230\u4E0D\u53EF\u80FD\u7684 inner / outer / screen \u5173\u7CFB\u65F6\u751F\u6210\u4E00\u81F4\u51E0\u4F55\u503C\u3002"],
     webrtc: ["WebRTC \u963B\u65AD", "\u963B\u6B62\u7F51\u9875\u65B0\u5EFA\u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u901A\u8BDD\u3002\u6D4F\u89C8\u5668\u5168\u5C40 UDP \u7B56\u7565\u4FDD\u6301\u539F\u503C\u3002"],
     diag: ["\u8BCA\u65AD\u8BA1\u6570", "\u7EDF\u8BA1 Canvas \u8C03\u7528\u4E0E\u4FDD\u62A4\u72B6\u6001\uFF0C\u4EC5\u8BB0\u5F55\u8BA1\u6570\u3002"]
   };
   var css = `
 :host { all: initial; }
-dialog { color-scheme: dark; width: min(390px, 88vw); max-height: 85vh; overflow: auto;
+dialog { color-scheme: dark; width: min(430px, 92vw); max-height: 88vh; overflow: auto;
   box-sizing: border-box; background: #11151b; color: #e6edf6; padding: 18px; border: 1px solid #35404f;
   border-radius: 14px; font: 14px/1.5 system-ui, sans-serif; }
 dialog::backdrop { background: #05091288; }
-header, footer { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+header, footer, .section-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 h1 { font-size: 19px; margin: 0; }
 section, pre { background: #1a2029; padding: 4px 12px; border-radius: 9px; }
 label { display: flex; gap: 10px; padding: 8px 0; cursor: pointer; }
@@ -2873,9 +4725,14 @@ small, p, pre { display: block; color: #b0bfce; font-size: 12px; }
 pre { padding: 10px; white-space: pre-wrap; font-size: 11px; }
 p[role=status] { color: #83e5ca; }
 button { border-radius: 7px; border: 1px solid #35404f; padding: 7px 12px; color: inherit;
-  background: #222b36; cursor: pointer; font: inherit; }
+  background: #222b36; cursor: pointer; font: inherit; font-size: 12px; }
 button:hover, :focus-visible { outline: 2px solid #5ee0b5; }
 footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
+.profile-card, .select-card { margin: 10px 0; }
+.section-head button { padding: 5px 9px; font-size: 11px; }
+select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7px; border: 1px solid #35404f;
+  background: #222b36; color: inherit; font: inherit; font-size: 12px; }
+.wrap { word-break: break-all; }
 `;
   function diagnostics(snap) {
     const lines = [`${snap.siteId} \xB7 ${snap.frames} \u5E27`, "\u8C03\u7528 / \u5DF2\u4FDD\u62A4 / \u672A\u4FDD\u62A4 / HTML / Offscreen"];
@@ -2884,7 +4741,29 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
     }
     return lines.join("\n");
   }
-  function registerPanel(active2, id, warning2, rtc2, enableRTC2) {
+  function geometryLine(prefix, data) {
+    return prefix + "inner " + data.innerWidth + "\xD7" + data.innerHeight + " \xB7 outer " + data.outerWidth + "\xD7" + data.outerHeight + " \xB7 screen " + data.screenWidth + "\xD7" + data.screenHeight + " \xB7 avail " + data.availWidth + "\xD7" + data.availHeight + " \xB7 X/Y " + data.screenX + "/" + data.screenY + " \xB7 DPR " + data.devicePixelRatio;
+  }
+  function profileText(state3) {
+    const profile = state3.profile;
+    if (!profile) {
+      const error = state3.error ? "\uFF1A" + state3.error : "";
+      return [state3.status === "error" ? "\u51FA\u53E3 IP \u67E5\u8BE2\u5931\u8D25" + error + "\uFF1B\u4FDD\u6301\u539F\u751F\u503C\u3002" : "\u5C1A\u672A\u68C0\u6D4B\u5230\u51FA\u53E3 IP\u3002\u70B9\u51FB\u201C\u5237\u65B0\u51FA\u53E3 IP\u201D\u67E5\u8BE2\u3002", ""];
+    }
+    let countryName = profile.country;
+    try {
+      const names = new Intl.DisplayNames(["zh-CN"], { type: "region" });
+      countryName = names.of(profile.country) || profile.country;
+    } catch (e) {
+    }
+    const updated = state3.checkedAt ? new Date(state3.checkedAt).toLocaleString("zh-CN") : "\u672A\u77E5";
+    const prefix = state3.status === "stale" ? "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u7EE7\u7EED\u4F7F\u7528\uFF09" : "";
+    return [
+      prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 " + profile.timeZone + " \xB7 " + profile.languages.join(", ") + (state3.error ? " \xB7 " + state3.error : ""),
+      "\u4EE3\u8868\u4F4D\u7F6E " + Number(profile.latitude).toFixed(4) + ", " + Number(profile.longitude).toFixed(4) + " \xB7 \u7CBE\u5EA6\u7EA6 " + profile.accuracy + " m \xB7 \u66F4\u65B0 " + updated
+    ];
+  }
+  function registerPanel(active2, id, warning2, rtc2, enableRTC2, refreshProfile2, nativeUA2) {
     let refresh;
     let current;
     GM_registerMenuCommand("FP Guard \u8BBE\u7F6E", () => {
@@ -2910,11 +4789,25 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
       }
       const header = add(dialog, "header");
       add(header, "h1", "FP Guard");
-      add(header, "button", "\u5173\u95ED").onclick = () => dialog.close();
+      add(header, "button", "\u5173\u95ED").onclick = (event) => {
+        if (event.isTrusted) dialog.close();
+      };
       const status = add(dialog, "p");
+      status.className = "wrap";
+      const profileCard = add(dialog, "section");
+      profileCard.className = "profile-card";
+      const profileHead = add(profileCard, "div", "");
+      profileHead.className = "section-head";
+      add(profileHead, "strong", "\u51FA\u53E3 IP \u73AF\u5883");
+      const refreshButton = add(profileHead, "button", "\u5237\u65B0\u51FA\u53E3 IP");
+      const profileStatus = add(profileCard, "p");
+      profileStatus.id = "profile-status";
+      profileStatus.className = "wrap";
+      const profileDetail = add(profileCard, "p");
+      profileDetail.className = "wrap";
       const group = add(dialog, "section");
       const inputs = {};
-      for (const key of options) {
+      for (const key of booleanOptions) {
         const label = add(group, "label");
         const input = inputs[key] = add(label, "input");
         input.type = "checkbox";
@@ -2933,6 +4826,28 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
           }
         };
       }
+      const selectCard = add(dialog, "section");
+      selectCard.className = "select-card";
+      const selectLabel = add(selectCard, "label", "User-Agent \u9884\u8BBE");
+      selectLabel.htmlFor = "uaPreset";
+      const uaSelect = add(selectCard, "select");
+      uaSelect.id = "uaPreset";
+      uaSelect.setAttribute("aria-label", "User-Agent \u9884\u8BBE");
+      for (const preset of UA_PRESETS) {
+        const option = add(uaSelect, "option", preset.label);
+        option.value = preset.id;
+      }
+      const uaPreview = add(selectCard, "p");
+      uaPreview.className = "wrap";
+      uaSelect.onchange = (event) => {
+        if (!event.isTrusted) return;
+        try {
+          saveOption("uaPreset", normalizeUAPreset(uaSelect.value));
+          update();
+        } catch {
+          hint.textContent = "\u8BBE\u7F6E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
+        }
+      };
       if (active2.enabled && active2.diag && !active2.canvas) {
         add(dialog, "p", "\u5F53\u524D\u9875 Canvas \u9632\u62A4\u5DF2\u5173\u95ED\uFF0C\u8BCA\u65AD\u6682\u505C\u3002");
       } else if (active2.enabled && active2.diag) {
@@ -2943,9 +4858,29 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
         } catch {
           text = "\u5F53\u524D\u9875\u8BCA\u65AD\u6570\u636E\u4E0D\u53EF\u7528\u3002";
         }
-        add(dialog, "pre", text);
+        const diagPre = add(dialog, "pre", text);
+        diagPre.id = "diagnostics";
       }
-      add(dialog, "p", "\u4F1A\u8BDD\u5BC6\u94A5\u6BCF 24 \u5C0F\u65F6\u8F6E\u6362\u3002\u8F6E\u6362\u540E\uFF0C\u5DF2\u6253\u5F00\u7684\u9875\u9762\u9700\u91CD\u65B0\u52A0\u8F7D\u3002");
+      if (active2.enabled && active2.fixWindowSize) {
+        let text = "\u7A97\u53E3\u51E0\u4F55\uFF1A\u5F53\u524D\u9875\u672A\u63D0\u4F9B\u8BCA\u65AD\u3002";
+        try {
+          const geo = unsafeWindow.__FP_GEOMETRY__;
+          if (geo) {
+            const reasons = Array.isArray(geo.reasons) && geo.reasons.length ? geo.reasons.join(", ") : "\u89C4\u5219\u901A\u8FC7";
+            text = [
+              geometryLine("\u539F\u59CB ", geo.native),
+              geometryLine("\u4E0A\u62A5 ", geo.reported),
+              "\u6821\u6B63\uFF1A" + (geo.corrected ? "\u5DF2\u6821\u6B63" : "\u4FDD\u6301\u539F\u751F") + " \xB7 \u5E73\u53F0 " + geo.platform + " \xB7 \u539F\u56E0 " + reasons
+            ].join("\n");
+          }
+        } catch {
+          text = "\u7A97\u53E3\u51E0\u4F55\u8BCA\u65AD\u4E0D\u53EF\u7528\u3002";
+        }
+        const geoPre = add(dialog, "pre", text);
+        geoPre.id = "geometry";
+      }
+      add(dialog, "p", "\u4F1A\u8BDD\u5BC6\u94A5\u6BCF 24 \u5C0F\u65F6\u8F6E\u6362\uFF0C\u8F6E\u6362\u540E\u5DF2\u6253\u5F00\u7684\u9875\u9762\u9700\u91CD\u65B0\u52A0\u8F7D\u3002");
+      add(dialog, "p", "\u6CB9\u7334\u7248\u65E0\u6CD5\u62E6\u622A\u7F51\u7EDC Cookie \u5934\uFF1B\u7B2C\u4E09\u65B9 Cookie \u4EC5\u5C4F\u853D\u9875\u9762\u811A\u672C\u8BFB\u5199\u3002");
       const hint = add(dialog, "p");
       hint.setAttribute("role", "status");
       const footer = add(dialog, "footer");
@@ -2959,18 +4894,49 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
           hint.textContent = "\u5BC6\u94A5\u8F6E\u6362\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
         }
       };
+      refreshButton.onclick = (event) => {
+        if (!event.isTrusted) return;
+        refreshButton.disabled = true;
+        refreshProfile2().then(() => {
+          refreshButton.disabled = false;
+          update();
+          hint.textContent = "\u51FA\u53E3 IP \u914D\u7F6E\u5DF2\u5237\u65B0\uFF0C\u91CD\u65B0\u52A0\u8F7D\u540E\u751F\u6548\u3002";
+        }).catch((error) => {
+          refreshButton.disabled = false;
+          hint.textContent = "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25\uFF1A" + String(error && error.message || error);
+        });
+      };
       add(footer, "button", "\u5E94\u7528\u5E76\u5237\u65B0\u5F53\u524D\u9875").onclick = (event) => {
         if (event.isTrusted) location.reload();
       };
       function update() {
         const saved = readSettings();
-        for (const key of options) {
+        for (const key of booleanOptions) {
           inputs[key].checked = saved[key];
           inputs[key].disabled = key !== "enabled" && !saved.enabled;
         }
+        uaSelect.value = saved.uaPreset;
+        uaSelect.disabled = !saved.enabled;
+        if (!saved.enabled) {
+          uaPreview.textContent = "UA \u9884\u8BBE\uFF1A\u5DF2\u505C\u7528\u3002";
+        } else if (saved.uaPreset === "native") {
+          uaPreview.textContent = "\u5F53\u524D\uFF1A" + nativeUA2;
+        } else {
+          const built = buildUAPreset(saved.uaPreset, nativeUA2);
+          uaPreview.textContent = built ? "\u5C06\u4F7F\u7528\uFF1A" + built.userAgent : "\u5F53\u524D\u6D4F\u89C8\u5668\u7248\u672C\u65E0\u6CD5\u6784\u5EFA\u8BE5\u9884\u8BBE\u3002";
+        }
+        const state3 = readProfileState();
+        if (!saved.ipSpoof) {
+          profileStatus.textContent = "\u51FA\u53E3 IP \u73AF\u5883\u4F2A\u88C5\u5DF2\u5173\u95ED\u3002";
+          profileDetail.textContent = "";
+        } else {
+          const [main, detail] = profileText(state3);
+          profileStatus.textContent = main;
+          profileDetail.textContent = detail;
+        }
         const rtcState = rtc2() ? "\u5DF2\u963B\u65AD" : "\u672A\u963B\u65AD";
         status.textContent = `\u52A0\u8F7D\u65F6\u603B\u5F00\u5173\uFF1A${active2.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u5173\u95ED"} \xB7 WebRTC ${rtcState}` + (id ? ` \xB7 \u4F1A\u8BDD ${id}` : "") + (warning2 ? ` \xB7 ${warning2}` : "");
-        const changed = options.some((k) => saved[k] !== active2[k]) || id && loadSession().id !== id || rtc2() && !(saved.enabled && saved.webrtc);
+        const changed = options.some((key) => saved[key] !== active2[key]) || id && loadSession().id !== id || rtc2() && !(saved.enabled && saved.webrtc);
         hint.textContent = changed ? "\u5DF2\u4FDD\u5B58\u3002\u5237\u65B0\u5F53\u524D\u9875\u540E\u5E94\u7528\u5168\u90E8\u8BBE\u7F6E\u3002" : "\u66F4\u6539\u81EA\u52A8\u4FDD\u5B58\u3002";
       }
       refresh = () => {
@@ -3060,6 +5026,7 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
 
   // src/main.ts
   var page = unsafeWindow;
+  var nativeUA = String(page.navigator && page.navigator.userAgent || "");
   var active;
   try {
     active = readSettings();
@@ -3088,21 +5055,28 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
     rtc = installWebRTC(page);
     if (rtc) ensureFrameListener();
   }
+  function needsRuntime(settings) {
+    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.fixWindowSize || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
+  }
   if (active) enableRTC(active);
-  if (active?.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
+  if (active?.enabled && needsRuntime(active)) {
     try {
       const session = loadSession();
       sessionId = session.id;
-      protectFrame = install3(page, active, session.key);
+      const profileState = readProfileState();
+      protectFrame = install7(page, active, session.key, profileState.profile);
       ensureFrameListener();
     } catch {
       warning = "\u6307\u7EB9\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u811A\u672C\u5B58\u50A8\u6743\u9650\u3002";
     }
   }
+  if (page.top === page && active?.enabled && active.ipSpoof) {
+    refreshProfileIfStale(true);
+  }
   if (active) {
     let refresh;
     try {
-      for (const key of [...options, "root"]) {
+      for (const key of [...options, "root", "profileState"]) {
         GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
           if (!remote) return;
           try {
@@ -3116,7 +5090,15 @@ footer button:last-child { background: #1f6a58; border-color: #5ee0b5; }
       warning += "\u8DE8\u6807\u7B7E\u9875\u540C\u6B65\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u540E\u5E94\u7528\u8BBE\u7F6E\u3002";
     }
     if (page.top === page) {
-      refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+      refresh = registerPanel(
+        active,
+        sessionId,
+        warning,
+        () => rtc,
+        enableRTC,
+        refreshProfile,
+        nativeUA
+      );
     }
   }
 })();

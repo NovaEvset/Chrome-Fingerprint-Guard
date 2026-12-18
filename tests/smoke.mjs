@@ -4,8 +4,9 @@ import http from 'node:http';
 import { launchBrowser, CHROME } from './browser.mjs';
 import { INJECT, initScript } from './manager.mjs';
 
-const INIT = initScript();
-const INIT_DIAG = initScript({ diag: true });
+const CORE = { ipSpoof: false, fixWindowSize: false };
+const INIT = initScript(CORE);
+const INIT_DIAG = initScript({ ...CORE, diag: true });
 
 let failures = 0;
 function check(name, ok, detail) {

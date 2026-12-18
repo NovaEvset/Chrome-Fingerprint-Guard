@@ -12,11 +12,11 @@ const BASE_ARGS = [
   '--host-resolver-rules=MAP *.example.test 127.0.0.1, MAP *.example2.test 127.0.0.1, MAP *.other.test 127.0.0.1'
 ];
 
-export async function launchBrowser() {
+export async function launchBrowser(extraArgs = []) {
   return chromium.launch({
     executablePath: CHROME,
     headless: true,
     env: { ...process.env },
-    args: BASE_ARGS
+    args: [...BASE_ARGS, ...extraArgs]
   });
 }

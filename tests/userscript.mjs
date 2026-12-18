@@ -6,8 +6,9 @@ assert.ok(INJECT.startsWith('// ==UserScript==\n'));
 const metadata = INJECT.split('// ==/UserScript==')[0];
 assert.match(metadata, /@run-at\s+document-start/);
 assert.match(metadata, /@sandbox\s+raw/);
-assert.doesNotMatch(metadata, /@noframes|@require|@connect/);
-for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener']) {
+assert.doesNotMatch(metadata, /@noframes|@require/);
+assert.match(metadata, /@connect\s+ipwho\.is/);
+for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener', 'GM_xmlhttpRequest']) {
   assert.match(metadata, new RegExp(`@grant\\s+${api}\\b`));
 }
 assert.doesNotMatch(INJECT, /chrome\.(storage|privacy|scripting|runtime)|__FP_SESSION__|__FP_CONFIG__/);
@@ -59,7 +60,7 @@ try {
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();
-  assert.equal(await page.getByRole('checkbox').count(), 7);
+  assert.equal(await page.getByRole('checkbox').count(), 10);
   assert.equal(await page.locator('#diag').isChecked(), false);
   assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);
   await page.keyboard.press('Escape');
@@ -92,14 +93,14 @@ try {
   await apply();
   await page.evaluate(() => document.createElement('canvas').toDataURL());
   await open();
-  assert.match(await page.locator('pre').innerText(), /toDataURL\s+1 \//);
+  assert.match(await page.locator('#diagnostics').innerText(), /toDataURL\s+1 \//);
   await page.getByRole('button', {name: '关闭'}).click();
   await page.locator('dialog').waitFor({state: 'detached'});
   await page.evaluate(() => Object.defineProperty(window, '__FP_DIAG__', {
     get() { throw new Error('invalid snapshot'); }
   }) && true);
   await open();
-  assert.match(await page.locator('pre').innerText(), /不可用/);
+  assert.match(await page.locator('#diagnostics').innerText(), /不可用/);
   await page.locator('#diag').uncheck();
   for (const [index, key] of ['canvas', 'webgl', 'audio', 'fonts', 'webrtc'].entries()) {
     await page.locator('#' + key).uncheck();

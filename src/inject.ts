@@ -2,21 +2,27 @@ import { installAudioProtection } from './audio';
 import { createDiagState, installDiagSnapshot } from './diag';
 import { installCanvasProtection } from './canvas';
 import { installFontProtection } from './fonts';
+import { installGeolocationProtection } from './geolocation';
+import { installGeometryProtection } from './geometry';
+import { prepareGpuProbe } from './gpu';
+import { installLocaleProtection } from './locale';
 import { detectPlatform, deriveSiteKeys } from './session';
-import { getTopLevelSiteId } from './site';
+import { getOwnSiteId, getTopLevelSiteId } from './site';
+import { installThirdPartyCookieGuard } from './third-party-cookies';
+import { installUA, presetPlatform } from './ua';
 import { installWebGLProtection } from './webgl';
-
+import { installWebGPUProtection } from './webgpu';
+import type { StoredProfile } from './ip-profile';
 import type { Settings } from './settings';
 
-export function install(G: Window & typeof globalThis, features: Settings, sessionKey: Uint8Array) {
-  const siteId = getTopLevelSiteId();
-  const platform = detectPlatform();
+export function install(G: Window & typeof globalThis, features: Settings, sessionKey: Uint8Array,
+  storedProfile?: StoredProfile | null) {
+  const siteId = getTopLevelSiteId(G);
+  const uaPreset = features.uaPreset;
+  const platform = presetPlatform(uaPreset) || detectPlatform(G);
   const keys = deriveSiteKeys(sessionKey, siteId);
+  const profile = features.ipSpoof && storedProfile ? storedProfile : null;
 
-  // A sandboxed about:blank frame may run at document_start before it can read
-  // a top-level origin. Do not install with the generic 'page' context there;
-  // the parent's contentWindow/contentDocument patch installs the real top
-  // site context before the sandbox is used.
   let isSubframe = false;
   try { isSubframe = G.top !== G; } catch (e) { isSubframe = true; }
   if (siteId === 'page' && isSubframe) return;
@@ -37,10 +43,43 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
       try { installAudioProtection({ ...base, seed: keys.audio }); } catch (e) {}
     }
     if (features.webgl) {
-      try { installWebGLProtection({ ...base, seed: keys.webgl }); } catch (e) {}
+      try {
+        prepareGpuProbe(realm);
+        installWebGLProtection({ ...base, seed: keys.webgl });
+        installWebGPUProtection({ ...base, seed: keys.webgl });
+      } catch (e) {}
     }
     if (features.fonts) {
       try { installFontProtection({ ...base, seed: keys.fonts }); } catch (e) {}
+    }
+    if (uaPreset !== 'native') {
+      try { installUA(realm, uaPreset); } catch (e) {}
+    }
+    if (profile) {
+      try {
+        installLocaleProtection(realm, {
+          timeZone: profile.timeZone,
+          languages: profile.languages
+        });
+        installGeolocationProtection(realm, {
+          latitude: profile.latitude,
+          longitude: profile.longitude,
+          accuracy: profile.accuracy,
+          seed: sessionKey
+        });
+      } catch (e) {}
+    }
+    if (features.blockThirdPartyCookies && realm === G) {
+      try { installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId); } catch (e) {}
+    }
+    if (features.fixWindowSize) {
+      try {
+        installGeometryProtection({
+          realm,
+          platform,
+          force: uaPreset !== 'native'
+        });
+      } catch (e) {}
     }
     if (diag) {
       installDiagSnapshot(realm, diag, () => {

@@ -47,13 +47,15 @@ export function deriveSiteKeys(sessionKey: Uint8Array, siteId: string): SiteKeys
 }
 
 /** Platform family from navigator.platform / navigator.userAgent. */
-export function detectPlatform(): Platform {
+export function detectPlatform(win?: any): Platform {
   let platform = '';
   let userAgent = '';
   try {
-    if (typeof navigator !== 'undefined') {
-      platform = String(navigator.platform || '');
-      userAgent = String(navigator.userAgent || '');
+    const nav = win && win.navigator ? win.navigator :
+      (typeof navigator !== 'undefined' ? navigator : null);
+    if (nav) {
+      platform = String(nav.platform || '');
+      userAgent = String(nav.userAgent || '');
     }
   } catch (e) {}
 

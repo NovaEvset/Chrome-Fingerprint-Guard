@@ -1,10 +1,12 @@
 import { install, watchFrames } from './inject';
 import { registerPanel } from './panel';
+import { readProfileState, refreshProfile, refreshProfileIfStale } from './profile-store';
 import { loadSession } from './session';
 import { options, readSettings, type Settings } from './settings';
 import { installWebRTC } from './webrtc-guard';
 
 const page = unsafeWindow;
+const nativeUA = String((page.navigator && page.navigator.userAgent) || '');
 let active: Settings;
 try {
   active = readSettings();
@@ -37,22 +39,33 @@ function enableRTC(settings: Settings) {
   if (rtc) ensureFrameListener();
 }
 
+function needsRuntime(settings: Settings) {
+  return settings.canvas || settings.audio || settings.webgl ||
+    settings.fonts || settings.ipSpoof || settings.fixWindowSize ||
+    settings.blockThirdPartyCookies || settings.uaPreset !== 'native';
+}
+
 if (active) enableRTC(active);
-if (active?.enabled && (active.canvas || active.audio || active.webgl || active.fonts)) {
+if (active?.enabled && needsRuntime(active)) {
   try {
     const session = loadSession();
     sessionId = session.id;
-    protectFrame = install(page, active, session.key);
+    const profileState = readProfileState();
+    protectFrame = install(page, active, session.key, profileState.profile);
     ensureFrameListener();
   } catch {
     warning = '指纹防护初始化失败，请检查脚本存储权限。';
   }
 }
 
+if (page.top === page && active?.enabled && active.ipSpoof) {
+  refreshProfileIfStale(true);
+}
+
 if (active) {
   let refresh: (() => void) | undefined;
   try {
-    for (const key of [...options, 'root']) {
+    for (const key of [...options, 'root', 'profileState']) {
       GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
         if (!remote) return;
         try {
@@ -65,6 +78,7 @@ if (active) {
     warning += '跨标签页同步不可用，请刷新后应用设置。';
   }
   if (page.top === page) {
-    refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC);
+    refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC,
+      refreshProfile, nativeUA);
   }
 }
