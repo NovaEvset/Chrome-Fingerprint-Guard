@@ -10,8 +10,7 @@ const defaults = {
   diag: false,
   ipSpoof: true,
   uaPreset: 'native' as UAPresetId,
-  blockThirdPartyCookies: false,
-  fixWindowSize: true
+  blockThirdPartyCookies: false
 };
 
 export type Settings = typeof defaults;

@@ -14,7 +14,7 @@ export interface UAPresetInfo {
 
 export const UA_PRESETS: readonly UAPresetInfo[] = [
   {
-    id: 'native', label: '跟随原生', platform: null, platformName: '',
+    id: 'native', label: '跟随当前浏览器', platform: null, platformName: '',
     platformToken: '', platformVersion: '', osToken: ''
   },
   {

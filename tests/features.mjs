@@ -200,22 +200,6 @@ try {
   check('Geolocation permission state is granted',
     await page.evaluate(async () => (await navigator.permissions.query({ name: 'geolocation' })).state) === 'granted');
 
-  const geometry = await page.evaluate(() => {
-    const g = globalThis.__FP_GEOMETRY__;
-    return g ? {
-      corrected: g.corrected, platform: g.platform, reasons: g.reasons,
-      reported: g.reported,
-      media: matchMedia('(device-width: ' + g.reported.screenWidth + 'px)').matches
-    } : null;
-  });
-  const gr = geometry && geometry.reported;
-  check('headless impossible geometry is corrected with consistent media query',
-    !!gr && geometry.corrected && gr.outerWidth > gr.innerWidth &&
-    gr.outerHeight > gr.innerHeight && gr.outerWidth <= gr.availWidth &&
-    gr.outerHeight <= gr.availHeight && gr.availWidth <= gr.screenWidth &&
-    gr.availHeight <= gr.screenHeight && geometry.media &&
-    gr.screenX >= 0 && gr.screenY >= 0, JSON.stringify(geometry));
-
   const gpu = await page.evaluate(async () => {
     let adapter = null;
     if (navigator.gpu) {
@@ -266,12 +250,13 @@ try {
   await page.evaluate(() => menu.open());
   await page.getByRole('dialog').waitFor();
   check('panel exposes settings, profile and UA controls',
-    (await page.getByRole('checkbox').count()) === 10 &&
+    (await page.getByRole('checkbox').count()) === 9 &&
     (await page.locator('#uaPreset option').count()) === 4 &&
+    (await page.locator('#fixWindowSize').count()) === 0 &&
+    (await page.locator('#geometry').count()) === 0 &&
     (await page.locator('#profile-status').innerText()).includes('203.0.113.7') &&
     (await page.locator('#profile-status').innerText()).includes('Asia/Tokyo') &&
-    (await page.locator('#geometry').innerText()).includes('已校正') &&
-    (await page.locator('dialog').innerText()).includes('网络 Cookie'),
+    (await page.locator('dialog').innerText()).includes('页面 Cookie'),
     await page.locator('dialog').innerText());
 
   await page.locator('#uaPreset').focus();
@@ -287,13 +272,11 @@ try {
     ua: navigator.userAgent, platform: navigator.platform,
     language: navigator.language, languages: Array.from(navigator.languages),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    offset: new Date(Date.now()).getTimezoneOffset(),
-    geomPlatform: globalThis.__FP_GEOMETRY__ && globalThis.__FP_GEOMETRY__.platform
+    offset: new Date(Date.now()).getTimezoneOffset()
   }));
-  check('UA preset updates JS identity and geometry platform',
+  check('UA preset updates JS identity',
     macState.ua.includes('Macintosh; Intel Mac OS X 10_15_7') &&
-    macState.platform === 'MacIntel' && macState.geomPlatform === 'mac',
-    JSON.stringify(macState));
+    macState.platform === 'MacIntel', JSON.stringify(macState));
   const macWorker = await probeBlobWorker(page);
   check('Blob worker follows the selected UA and IP profile',
     workerMatches(macWorker, macState), JSON.stringify(macWorker));
@@ -310,7 +293,7 @@ try {
   const blockedContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
     await blockedContext.addInitScript({
-      content: initScript({ blockThirdPartyCookies: true, ipSpoof: false, fixWindowSize: false }, true, TOKYO)
+      content: initScript({ blockThirdPartyCookies: true, ipSpoof: false }, true, TOKYO)
     });
     const blockedPage = await blockedContext.newPage();
     await blockedPage.goto(url, { waitUntil: 'load' });
@@ -379,30 +362,6 @@ try {
   check('failed lookup keeps the previous profile marked stale',
     staleText.includes('198.51.100.24') && staleText.includes('已过期'), staleText);
   await page.evaluate(() => { window.__gmFail = false; });
-
-  await page.setViewportSize({ width: 1360, height: 760 });
-  await page.waitForTimeout(200);
-  const resized = await page.evaluate(() => {
-    const g = globalThis.__FP_GEOMETRY__ && globalThis.__FP_GEOMETRY__.reported;
-    return g ? { ...g, innerWidth, innerHeight } : null;
-  });
-  check('geometry follows viewport resize',
-    !!resized && resized.innerWidth === 1360 && resized.innerHeight === 760 &&
-    resized.outerWidth <= resized.availWidth &&
-    resized.outerHeight <= resized.availHeight &&
-    resized.availWidth <= resized.screenWidth &&
-    resized.availHeight <= resized.screenHeight, JSON.stringify(resized));
-
-  await page.evaluate(() => menu.open());
-  await page.getByRole('dialog').waitFor();
-  await page.locator('#fixWindowSize').uncheck();
-  await Promise.all([
-    page.waitForEvent('load'),
-    page.getByRole('button', { name: '应用并刷新当前页' }).click()
-  ]);
-  await page.waitForTimeout(300);
-  check('disabling geometry correction removes the override',
-    await page.evaluate(() => typeof globalThis.__FP_GEOMETRY__ === 'undefined' && innerWidth === 1360));
 
   check('no page errors', errors.length === 0, errors.join(' | '));
 } catch (e) {

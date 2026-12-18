@@ -13,7 +13,7 @@ try {
 } catch {
   if (page.top === page) {
     GM_registerMenuCommand('FP Guard 设置', () => {
-      alert('设置读取失败，当前页未安装防护。请检查油猴存储权限后刷新。');
+      alert('设置读取失败，当前页未启用防护。请检查油猴存储权限后刷新。');
     });
   }
 }
@@ -41,7 +41,7 @@ function enableRTC(settings: Settings) {
 
 function needsRuntime(settings: Settings) {
   return settings.canvas || settings.audio || settings.webgl ||
-    settings.fonts || settings.ipSpoof || settings.fixWindowSize ||
+    settings.fonts || settings.ipSpoof ||
     settings.blockThirdPartyCookies || settings.uaPreset !== 'native';
 }
 
@@ -54,7 +54,7 @@ if (active?.enabled && needsRuntime(active)) {
     protectFrame = install(page, active, session.key, profileState.profile);
     ensureFrameListener();
   } catch {
-    warning = '指纹防护初始化失败，请检查脚本存储权限。';
+    warning = '防护初始化失败，请检查油猴存储权限。';
   }
 }
 
@@ -75,7 +75,7 @@ if (active) {
       });
     }
   } catch {
-    warning += '跨标签页同步不可用，请刷新后应用设置。';
+    warning += '跨标签页同步不可用，请刷新页面后应用设置。';
   }
   if (page.top === page) {
     refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC,

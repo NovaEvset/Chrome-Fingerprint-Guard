@@ -60,7 +60,7 @@ try {
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();
-  assert.equal(await page.getByRole('checkbox').count(), 10);
+  assert.equal(await page.getByRole('checkbox').count(), 9);
   assert.equal(await page.locator('#diag').isChecked(), false);
   assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);
   await page.keyboard.press('Escape');
@@ -70,7 +70,7 @@ try {
   await page.reload();
   assert.equal(await audio(), originalAudio);
   await open();
-  await page.getByRole('button', {name: '轮换密钥'}).click();
+  await page.getByRole('button', {name: '更换密钥'}).click();
   assert.equal(await audio(), originalAudio);
   await apply();
   const secondAudio = await audio();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.7.1
+// @version      0.7.2
 // @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
@@ -1895,356 +1895,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
-  // src/geometry.ts
-  var INSETS = {
-    win: { chromeWidth: 16, chromeHeight: 87, taskbar: 48, availTop: 0 },
-    mac: { chromeWidth: 0, chromeHeight: 87, taskbar: 70, availTop: 25 },
-    linux: { chromeWidth: 16, chromeHeight: 87, taskbar: 32, availTop: 0 }
-  };
-  var SCREEN_CATALOG = [
-    [1280, 720],
-    [1366, 768],
-    [1440, 900],
-    [1536, 864],
-    [1600, 900],
-    [1920, 1080],
-    [1920, 1200],
-    [2048, 1152],
-    [2560, 1440],
-    [2560, 1600],
-    [3440, 1440],
-    [3840, 2160],
-    [3840, 2400],
-    [5120, 2880]
-  ];
-  var installed = /* @__PURE__ */ new WeakSet();
-  var states = /* @__PURE__ */ new WeakMap();
-  function findDescriptor(obj, prop) {
-    let current = obj;
-    while (current) {
-      const desc = Object.getOwnPropertyDescriptor(current, prop);
-      if (desc) return { owner: current, desc };
-      current = Object.getPrototypeOf(current);
-    }
-    return null;
-  }
-  function readerFor(owner, prop, thisArg) {
-    const found = findDescriptor(owner, prop);
-    if (found) {
-      if (typeof found.desc.get === "function") {
-        const getter = found.desc.get;
-        return () => getter.call(thisArg);
-      }
-      if ("value" in found.desc) {
-        const value = found.desc.value;
-        return () => value;
-      }
-    }
-    return () => thisArg[prop];
-  }
-  function num(value, fallback) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : fallback;
-  }
-  function installGeometryProtection(options2) {
-    const G = options2 && options2.realm || globalThis;
-    if (!G || installed.has(G)) return;
-    try {
-      if (G.top !== G) return;
-    } catch (e) {
-      return;
-    }
-    try {
-      install4(G, options2 || {});
-      installed.add(G);
-    } catch (e) {
-    }
-  }
-  function install4(G, options2) {
-    const platform = options2.platform === "win" || options2.platform === "mac" || options2.platform === "linux" ? options2.platform : "linux";
-    const opts = { ...options2, platform };
-    states.set(G, { options: opts });
-    const doc = G.document;
-    const screenObj = G.screen;
-    const winReaders = {};
-    for (const prop of [
-      "innerWidth",
-      "innerHeight",
-      "outerWidth",
-      "outerHeight",
-      "screenX",
-      "screenY",
-      "devicePixelRatio"
-    ]) {
-      winReaders[prop] = readerFor(G, prop, G);
-    }
-    const screenProto = G.Screen && G.Screen.prototype;
-    const screenReaders = {};
-    for (const prop of ["width", "height", "availWidth", "availHeight", "availLeft", "availTop"]) {
-      screenReaders[prop] = screenProto ? readerFor(screenProto, prop, screenObj) : () => screenObj[prop];
-    }
-    function readNative2() {
-      let fullscreen = false;
-      try {
-        fullscreen = !!(doc && doc.fullscreenElement);
-      } catch (e) {
-      }
-      return {
-        innerWidth: Math.round(num(winReaders.innerWidth(), 0)),
-        innerHeight: Math.round(num(winReaders.innerHeight(), 0)),
-        outerWidth: Math.round(num(winReaders.outerWidth(), 0)),
-        outerHeight: Math.round(num(winReaders.outerHeight(), 0)),
-        screenX: Math.round(num(winReaders.screenX(), 0)),
-        screenY: Math.round(num(winReaders.screenY(), 0)),
-        screenWidth: Math.round(num(screenReaders.width(), 0)),
-        screenHeight: Math.round(num(screenReaders.height(), 0)),
-        availWidth: Math.round(num(screenReaders.availWidth(), 0)),
-        availHeight: Math.round(num(screenReaders.availHeight(), 0)),
-        availLeft: Math.round(num(screenReaders.availLeft(), 0)),
-        availTop: Math.round(num(screenReaders.availTop(), 0)),
-        devicePixelRatio: num(winReaders.devicePixelRatio(), 1) || 1,
-        fullscreen
-      };
-    }
-    function validate(n) {
-      const reasons = [];
-      if (!(n.screenWidth > 0) || !(n.screenHeight > 0)) reasons.push("screen-invalid");
-      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) reasons.push("viewport-invalid");
-      if (!(n.outerWidth > 0) || !(n.outerHeight > 0)) reasons.push("outer-invalid");
-      if (n.availWidth > n.screenWidth || n.availHeight > n.screenHeight) {
-        reasons.push("avail-exceeds-screen");
-      }
-      if (n.availLeft < 0 || n.availTop < 0) reasons.push("avail-origin-invalid");
-      if (n.innerWidth > n.screenWidth || n.innerHeight > n.screenHeight) {
-        reasons.push("viewport-exceeds-screen");
-      }
-      if (!n.fullscreen) {
-        if (platform === "mac") {
-          if (n.outerHeight <= n.innerHeight) reasons.push("outer-not-taller");
-        } else if (n.outerWidth <= n.innerWidth || n.outerHeight <= n.innerHeight) {
-          reasons.push("outer-not-larger");
-        }
-        if (n.outerWidth === n.innerWidth && n.outerHeight === n.innerHeight) {
-          reasons.push("inner-equals-outer");
-        }
-      }
-      if (n.outerWidth > n.availWidth || n.outerHeight > n.availHeight) {
-        reasons.push("window-exceeds-avail");
-      }
-      if (n.screenX < 0 || n.screenY < 0 || n.screenX + n.outerWidth > n.screenWidth || n.screenY + n.outerHeight > n.screenHeight) {
-        reasons.push("position-out-of-screen");
-      }
-      if (n.availWidth === n.screenWidth && n.availHeight === n.screenHeight) {
-        reasons.push("avail-equals-screen");
-      }
-      return reasons;
-    }
-    function derive(n) {
-      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) {
-        return { ...n, platform, corrected: false };
-      }
-      const insets = INSETS[platform];
-      const force = !!opts.force;
-      let outerWidth = n.innerWidth;
-      let outerHeight = n.innerHeight;
-      if (!n.fullscreen) {
-        const nativeCw = n.outerWidth - n.innerWidth;
-        const nativeCh = n.outerHeight - n.innerHeight;
-        const nativeInsetsOk = nativeCw >= 0 && nativeCw <= 64 && nativeCh >= 40 && nativeCh <= 200;
-        let cw = force ? insets.chromeWidth : nativeInsetsOk ? nativeCw : insets.chromeWidth;
-        let ch = force ? insets.chromeHeight : nativeInsetsOk ? nativeCh : insets.chromeHeight;
-        if (platform !== "mac" && cw < 2) cw = insets.chromeWidth;
-        if (ch < 40) ch = insets.chromeHeight;
-        outerWidth = Math.max(1, n.innerWidth + cw);
-        outerHeight = Math.max(1, n.innerHeight + ch);
-      }
-      let sw = n.screenWidth;
-      let sh = n.screenHeight;
-      const needH = outerHeight + insets.availTop + insets.taskbar;
-      const screenFits = sw > 0 && sh > 0 && sw <= 2e4 && sh <= 2e4 && sw >= outerWidth && sh >= needH;
-      if (!screenFits || !n.fullscreen && (sw <= 0 || sh <= 0)) {
-        const found = SCREEN_CATALOG.find(([candidateW, candidateH]) => candidateW >= outerWidth && candidateH >= needH);
-        if (found) {
-          sw = found[0];
-          sh = found[1];
-        } else {
-          sw = Math.ceil((outerWidth + 160) / 160) * 160;
-          sh = Math.ceil((needH + 120) / 90) * 90;
-        }
-      }
-      const availLeft = 0;
-      const availTop = insets.availTop;
-      let availWidth = Math.max(sw, outerWidth);
-      let availHeight = Math.max(insets.availTop + outerHeight, sh - insets.taskbar);
-      if (availWidth > sw) sw = availWidth;
-      if (availHeight > sh) sh = availHeight;
-      if (availWidth === sw && availHeight === sh && sh - insets.taskbar >= outerHeight) {
-        availHeight = sh - insets.taskbar;
-      }
-      const screenX = Math.max(availLeft, availLeft + Math.floor((availWidth - outerWidth) / 2));
-      const screenY = Math.max(availTop, availTop + Math.floor((availHeight - outerHeight) / 2));
-      return {
-        ...n,
-        platform,
-        outerWidth,
-        outerHeight,
-        screenWidth: sw,
-        screenHeight: sh,
-        availWidth,
-        availHeight,
-        availLeft,
-        availTop,
-        screenX,
-        screenY,
-        corrected: true
-      };
-    }
-    function snapshot() {
-      const native = readNative2();
-      const reasons = validate(native);
-      const forced = !!opts.force;
-      const corrected = reasons.length > 0 || forced;
-      const reported2 = corrected ? derive(native) : { ...native, platform, corrected: false };
-      if (corrected) reported2.corrected = true;
-      return { native, reported: reported2, reasons: forced ? [...reasons, "platform-preset"] : reasons, forced };
-    }
-    function reported() {
-      return snapshot().reported;
-    }
-    function patchWindowGetter(name, getter) {
-      try {
-        const own = Object.getOwnPropertyDescriptor(G, name);
-        if (!own || own.configurable) {
-          Object.defineProperty(G, name, {
-            configurable: true,
-            enumerable: own ? own.enumerable : true,
-            get() {
-              return getter(reported());
-            }
-          });
-          return;
-        }
-      } catch (e) {
-      }
-      try {
-        const proto = G.Window && G.Window.prototype;
-        const desc = proto && Object.getOwnPropertyDescriptor(proto, name);
-        if (proto && (!desc || desc.configurable !== false)) {
-          Object.defineProperty(proto, name, {
-            configurable: true,
-            enumerable: desc ? desc.enumerable : true,
-            get() {
-              return getter(reported());
-            }
-          });
-        }
-      } catch (e) {
-      }
-    }
-    patchWindowGetter("outerWidth", (s) => s.outerWidth);
-    patchWindowGetter("outerHeight", (s) => s.outerHeight);
-    patchWindowGetter("screenX", (s) => s.screenX);
-    patchWindowGetter("screenY", (s) => s.screenY);
-    if (screenProto) {
-      const patchScreen = (name, getter) => {
-        try {
-          const desc = Object.getOwnPropertyDescriptor(screenProto, name);
-          if (desc && desc.configurable === false) return;
-          Object.defineProperty(screenProto, name, {
-            configurable: true,
-            enumerable: desc ? desc.enumerable : true,
-            get() {
-              return getter(reported());
-            }
-          });
-        } catch (e) {
-        }
-      };
-      patchScreen("width", (s) => s.screenWidth);
-      patchScreen("height", (s) => s.screenHeight);
-      patchScreen("availWidth", (s) => s.availWidth);
-      patchScreen("availHeight", (s) => s.availHeight);
-      patchScreen("availLeft", (s) => s.availLeft);
-      patchScreen("availTop", (s) => s.availTop);
-    }
-    function evaluateDeviceQuery(query, s) {
-      const text = String(query || "").trim();
-      if (!text || /,|\bnot\b|\bonly\b/i.test(text)) return null;
-      const parts = text.split(/\s+and\s+/i);
-      let matchedAny = false;
-      for (const raw of parts) {
-        const match = /^\(\s*(min-|max-)?device-(width|height)\s*:\s*([\d.]+)px\s*\)$/i.exec(raw.trim());
-        if (!match) return null;
-        matchedAny = true;
-        const actual = match[2].toLowerCase() === "width" ? s.screenWidth : s.screenHeight;
-        const expected = Number(match[3]);
-        if (!Number.isFinite(expected)) return null;
-        const mode = (match[1] || "").toLowerCase();
-        if (mode === "min-" && actual < expected) return false;
-        if (mode === "max-" && actual > expected) return false;
-        if (!mode && actual !== expected) return false;
-      }
-      return matchedAny ? true : null;
-    }
-    function fakeMediaQuery(query, matches) {
-      return {
-        matches,
-        media: query,
-        onchange: null,
-        addListener() {
-        },
-        removeListener() {
-        },
-        addEventListener() {
-        },
-        removeEventListener() {
-        },
-        dispatchEvent() {
-          return false;
-        }
-      };
-    }
-    const nativeMatchMedia = G.matchMedia;
-    if (typeof nativeMatchMedia === "function") {
-      try {
-        Object.defineProperty(G, "matchMedia", {
-          configurable: true,
-          writable: true,
-          value: function(query) {
-            try {
-              if (typeof query === "string" && /device-(?:width|height)/i.test(query)) {
-                const s = reported();
-                const outcome = evaluateDeviceQuery(query, s);
-                if (outcome !== null) return fakeMediaQuery(query, outcome);
-              }
-            } catch (e) {
-            }
-            return Reflect.apply(nativeMatchMedia, G, [query]);
-          }
-        });
-      } catch (e) {
-      }
-    }
-    try {
-      Object.defineProperty(G, "__FP_GEOMETRY__", {
-        configurable: true,
-        enumerable: false,
-        get() {
-          const snap = snapshot();
-          return {
-            platform: snap.reported.platform,
-            corrected: snap.reported.corrected,
-            forced: snap.forced,
-            reasons: snap.reasons,
-            native: { ...snap.native },
-            reported: { ...snap.reported }
-          };
-        }
-      });
-    } catch (e) {
-    }
-  }
-
   // src/gpu.ts
   var VENDOR_LABEL = {
     nvidia: "NVIDIA",
@@ -3838,12 +3488,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function installThirdPartyCookieGuard(realm, thirdParty) {
     if (!realm || !thirdParty || installedRealms6.has(realm)) return;
     try {
-      install5(realm);
+      install4(realm);
       installedRealms6.add(realm);
     } catch (e) {
     }
   }
-  function install5(G) {
+  function install4(G) {
     const Doc = G.Document;
     if (Doc && Doc.prototype) {
       try {
@@ -3901,7 +3551,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   var UA_PRESETS = [
     {
       id: "native",
-      label: "\u8DDF\u968F\u539F\u751F",
+      label: "\u8DDF\u968F\u5F53\u524D\u6D4F\u89C8\u5668",
       platform: null,
       platformName: "",
       platformToken: "",
@@ -4355,7 +4005,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     if (!realm || installedRealms9.has(realm)) return;
     if (!localeProfile && !builtUA) return;
     try {
-      install6(realm, localeProfile, builtUA);
+      install5(realm, localeProfile, builtUA);
       installedRealms9.add(realm);
     } catch (e) {
     }
@@ -4387,7 +4037,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     } catch (e) {
     }
   }
-  function install6(G, profile, builtUA) {
+  function install5(G, profile, builtUA) {
     const URLObject = G.URL;
     const BlobCtor = G.Blob;
     const originalCreate = URLObject && URLObject.createObjectURL;
@@ -4542,7 +4192,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/inject.ts
-  function install7(G, features, sessionKey, storedProfile) {
+  function install6(G, features, sessionKey, storedProfile) {
     const siteId = getTopLevelSiteId(G);
     const uaPreset = features.uaPreset;
     const platform = presetPlatform(uaPreset) || detectPlatform(G);
@@ -4622,16 +4272,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       if (features.blockThirdPartyCookies && realm === G) {
         try {
           installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId);
-        } catch (e) {
-        }
-      }
-      if (features.fixWindowSize) {
-        try {
-          installGeometryProtection({
-            realm,
-            platform,
-            force: uaPreset !== "native"
-          });
         } catch (e) {
         }
       }
@@ -4902,8 +4542,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     diag: false,
     ipSpoof: true,
     uaPreset: "native",
-    blockThirdPartyCookies: false,
-    fixWindowSize: true
+    blockThirdPartyCookies: false
   };
   var options = Object.keys(defaults);
   var booleanOptions = options.filter((key) => key !== "uaPreset");
@@ -4922,16 +4561,15 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
 
   // src/panel.ts
   var labels = {
-    enabled: ["\u542F\u7528\u9632\u62A4", "\u8BBE\u7F6E\u9002\u7528\u4E8E\u6240\u6709\u5339\u914D\u7684\u7AD9\u70B9\u3002"],
-    canvas: ["Canvas", "\u6BCF\u4E2A\u753B\u5E03\u72EC\u7ACB\u6270\u52A8\uFF0C\u540C\u4E00\u753B\u5E03\u91CD\u590D\u8BFB\u53D6\u4E0E PNG \u5BFC\u51FA\u4FDD\u6301\u4E00\u81F4\u3002"],
-    webgl: ["GPU \u6307\u7EB9\uFF08WebGL / WebGPU\uFF09", "\u540C\u54C1\u724C\u3001\u540C\u80FD\u529B\u6863\u4F4D\u5185\u66FF\u6362 GPU \u578B\u53F7\uFF0C\u4E24\u9879 API \u5171\u7528\u540C\u4E00\u8EAB\u4EFD\u3002"],
-    audio: ["Audio", "\u6270\u52A8\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\uFF0C\u4FDD\u7559\u64AD\u653E\u6570\u636E\u3002"],
-    fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309\u64CD\u4F5C\u7CFB\u7EDF\u9ED8\u8BA4\u5B57\u4F53\u96C6\u5408\u7EDF\u4E00\u68C0\u6D4B\u7ED3\u679C\u3002"],
-    ipSpoof: ["\u65F6\u533A / \u8BED\u8A00 / \u5B9A\u4F4D", "\u6309\u51FA\u53E3 IP \u540C\u6B65\u65F6\u533A\u3001\u8BED\u8A00\u4E0E Geolocation \u4EE3\u8868\u5750\u6807\u3002"],
-    blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u4EC5\u5C4F\u853D\u7B2C\u4E09\u65B9\u5E27\u811A\u672C\u53EF\u89C1 Cookie\uFF1B\u7F51\u7EDC Cookie \u4ECD\u7531\u6D4F\u89C8\u5668\u5904\u7406\u3002"],
-    fixWindowSize: ["\u6821\u6B63\u7A97\u53E3\u5C3A\u5BF8", "\u68C0\u6D4B\u5230\u4E0D\u53EF\u80FD\u7684 inner / outer / screen \u5173\u7CFB\u65F6\u751F\u6210\u4E00\u81F4\u51E0\u4F55\u503C\u3002"],
-    webrtc: ["WebRTC \u963B\u65AD", "\u963B\u6B62\u7F51\u9875\u65B0\u5EFA\u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u901A\u8BDD\u3002\u6D4F\u89C8\u5668\u5168\u5C40 UDP \u7B56\u7565\u4FDD\u6301\u539F\u503C\u3002"],
-    diag: ["\u8BCA\u65AD\u8BA1\u6570", "\u7EDF\u8BA1 Canvas \u8C03\u7528\u4E0E\u4FDD\u62A4\u72B6\u6001\uFF0C\u4EC5\u8BB0\u5F55\u8BA1\u6570\u3002"]
+    enabled: ["\u542F\u7528\u9632\u62A4", "\u5BF9\u6240\u6709\u5339\u914D\u7F51\u7AD9\u751F\u6548\u3002"],
+    canvas: ["\u753B\u5E03\u6307\u7EB9", "\u4E3A\u6BCF\u4E2A\u753B\u5E03\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u540C\u4E00\u753B\u5E03\u91CD\u590D\u8BFB\u53D6\u548C\u5BFC\u51FA\u7ED3\u679C\u4E00\u81F4\u3002"],
+    webgl: ["\u663E\u5361\u6307\u7EB9", "\u8BA9 WebGL \u4E0E WebGPU \u663E\u793A\u540C\u4E00\u663E\u5361\u578B\u53F7\uFF0C\u4FDD\u7559\u5B9E\u9645\u6027\u80FD\u4E0E\u753B\u9762\u3002"],
+    audio: ["\u97F3\u9891\u6307\u7EB9", "\u4E3A\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u6B63\u5E38\u64AD\u653E\u4FDD\u6301\u539F\u6837\u3002"],
+    fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309 Windows\u3001macOS\u3001Linux \u7684\u9ED8\u8BA4\u5B57\u4F53\u5217\u8868\u8FD4\u56DE\u7ED3\u679C\u3002"],
+    ipSpoof: ["\u65F6\u533A\u3001\u8BED\u8A00\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u3001\u8BED\u8A00\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
+    blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u53EA\u5C4F\u853D\u7B2C\u4E09\u65B9\u5D4C\u5165\u5185\u5BB9\u7684\u9875\u9762 Cookie \u8BFB\u5199\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4FDD\u6301\u539F\u6837\u3002"],
+    webrtc: ["WebRTC \u9632\u62A4", "\u963B\u6B62\u7F51\u9875\u5EFA\u7ACB WebRTC \u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u7F51\u9875\u901A\u8BDD\u3002"],
+    diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"]
   };
   var css = `
 :host { all: initial; }
@@ -4960,20 +4598,17 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
 .wrap { word-break: break-all; }
 `;
   function diagnostics(snap) {
-    const lines = [`${snap.siteId} \xB7 ${snap.frames} \u5E27`, "\u8C03\u7528 / \u5DF2\u4FDD\u62A4 / \u672A\u4FDD\u62A4 / HTML / Offscreen"];
+    const lines = [`${snap.siteId} \xB7 ${snap.frames} \u5E27`, "\u8C03\u7528 / \u5DF2\u4FDD\u62A4 / \u672A\u4FDD\u62A4 / \u666E\u901A\u753B\u5E03 / \u79BB\u5C4F\u753B\u5E03"];
     for (const [name, c] of Object.entries(snap.apis)) {
       lines.push(`${name}  ${c.calls} / ${c.protected} / ${c.unprotected} / ${c.canvas} / ${c.offscreen}`);
     }
     return lines.join("\n");
   }
-  function geometryLine(prefix, data) {
-    return prefix + "inner " + data.innerWidth + "\xD7" + data.innerHeight + " \xB7 outer " + data.outerWidth + "\xD7" + data.outerHeight + " \xB7 screen " + data.screenWidth + "\xD7" + data.screenHeight + " \xB7 avail " + data.availWidth + "\xD7" + data.availHeight + " \xB7 X/Y " + data.screenX + "/" + data.screenY + " \xB7 DPR " + data.devicePixelRatio;
-  }
   function profileText(state3) {
     const profile = state3.profile;
     if (!profile) {
       const error = state3.error ? "\uFF1A" + state3.error : "";
-      return [state3.status === "error" ? "\u51FA\u53E3 IP \u67E5\u8BE2\u5931\u8D25" + error + "\uFF1B\u4FDD\u6301\u539F\u751F\u503C\u3002" : "\u5C1A\u672A\u68C0\u6D4B\u5230\u51FA\u53E3 IP\u3002\u70B9\u51FB\u201C\u5237\u65B0\u51FA\u53E3 IP\u201D\u67E5\u8BE2\u3002", ""];
+      return [state3.status === "error" ? "\u51FA\u53E3 IP \u67E5\u8BE2\u5931\u8D25" + error + "\uFF1B\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u5C1A\u672A\u68C0\u6D4B\u51FA\u53E3 IP\u3002\u70B9\u51FB\u201C\u5237\u65B0\u51FA\u53E3 IP\u201D\u83B7\u53D6\u3002", ""];
     }
     let countryName = profile.country;
     try {
@@ -4984,8 +4619,8 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     const updated = state3.checkedAt ? new Date(state3.checkedAt).toLocaleString("zh-CN") : "\u672A\u77E5";
     const prefix = state3.status === "stale" ? "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u7EE7\u7EED\u4F7F\u7528\uFF09" : "";
     return [
-      prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 " + profile.timeZone + " \xB7 " + profile.languages.join(", ") + (state3.error ? " \xB7 " + state3.error : ""),
-      "\u4EE3\u8868\u4F4D\u7F6E " + Number(profile.latitude).toFixed(4) + ", " + Number(profile.longitude).toFixed(4) + " \xB7 \u7CBE\u5EA6\u7EA6 " + profile.accuracy + " m \xB7 \u66F4\u65B0 " + updated
+      prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 \u65F6\u533A " + profile.timeZone + " \xB7 \u8BED\u8A00 " + profile.languages.join(", ") + (state3.error ? " \xB7 " + state3.error : ""),
+      "\u53C2\u8003\u4F4D\u7F6E " + Number(profile.latitude).toFixed(4) + ", " + Number(profile.longitude).toFixed(4) + " \xB7 \u7CBE\u5EA6\u7EA6 " + profile.accuracy + " \u7C73 \xB7 \u66F4\u65B0\u4E8E " + updated
     ];
   }
   function registerPanel(active2, id, warning2, rtc2, enableRTC2, refreshProfile2, nativeUA2) {
@@ -5023,7 +4658,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       profileCard.className = "profile-card";
       const profileHead = add(profileCard, "div", "");
       profileHead.className = "section-head";
-      add(profileHead, "strong", "\u51FA\u53E3 IP \u73AF\u5883");
+      add(profileHead, "strong", "\u51FA\u53E3 IP \u4E0E\u5730\u533A");
       const refreshButton = add(profileHead, "button", "\u5237\u65B0\u51FA\u53E3 IP");
       const profileStatus = add(profileCard, "p");
       profileStatus.id = "profile-status";
@@ -5047,17 +4682,17 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
             update();
           } catch {
             input.checked = !input.checked;
-            hint.textContent = "\u8BBE\u7F6E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
+            hint.textContent = "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
           }
         };
       }
       const selectCard = add(dialog, "section");
       selectCard.className = "select-card";
-      const selectLabel = add(selectCard, "label", "User-Agent \u9884\u8BBE");
+      const selectLabel = add(selectCard, "label", "\u6D4F\u89C8\u5668\u6807\u8BC6");
       selectLabel.htmlFor = "uaPreset";
       const uaSelect = add(selectCard, "select");
       uaSelect.id = "uaPreset";
-      uaSelect.setAttribute("aria-label", "User-Agent \u9884\u8BBE");
+      uaSelect.setAttribute("aria-label", "\u6D4F\u89C8\u5668\u6807\u8BC6");
       for (const preset of UA_PRESETS) {
         const option = add(uaSelect, "option", preset.label);
         option.value = preset.id;
@@ -5070,13 +4705,13 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
           saveOption("uaPreset", normalizeUAPreset(uaSelect.value));
           update();
         } catch {
-          hint.textContent = "\u8BBE\u7F6E\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
+          hint.textContent = "\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
         }
       };
       if (active2.enabled && active2.diag && !active2.canvas) {
-        add(dialog, "p", "\u5F53\u524D\u9875 Canvas \u9632\u62A4\u5DF2\u5173\u95ED\uFF0C\u8BCA\u65AD\u6682\u505C\u3002");
+        add(dialog, "p", "\u753B\u5E03\u9632\u62A4\u5DF2\u5173\u95ED\uFF0C\u8BCA\u65AD\u6682\u505C\u3002");
       } else if (active2.enabled && active2.diag) {
-        let text = "\u5F53\u524D\u9875\u672A\u63D0\u4F9B\u8BCA\u65AD\u8BA1\u6570\u3002";
+        let text = "\u5F53\u524D\u9875\u6682\u65E0\u8BCA\u65AD\u6570\u636E\u3002";
         try {
           const snap = unsafeWindow.__FP_DIAG__;
           if (snap) text = diagnostics(snap);
@@ -5086,37 +4721,19 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
         const diagPre = add(dialog, "pre", text);
         diagPre.id = "diagnostics";
       }
-      if (active2.enabled && active2.fixWindowSize) {
-        let text = "\u7A97\u53E3\u51E0\u4F55\uFF1A\u5F53\u524D\u9875\u672A\u63D0\u4F9B\u8BCA\u65AD\u3002";
-        try {
-          const geo = unsafeWindow.__FP_GEOMETRY__;
-          if (geo) {
-            const reasons = Array.isArray(geo.reasons) && geo.reasons.length ? geo.reasons.join(", ") : "\u89C4\u5219\u901A\u8FC7";
-            text = [
-              geometryLine("\u539F\u59CB ", geo.native),
-              geometryLine("\u4E0A\u62A5 ", geo.reported),
-              "\u6821\u6B63\uFF1A" + (geo.corrected ? "\u5DF2\u6821\u6B63" : "\u4FDD\u6301\u539F\u751F") + " \xB7 \u5E73\u53F0 " + geo.platform + " \xB7 \u539F\u56E0 " + reasons
-            ].join("\n");
-          }
-        } catch {
-          text = "\u7A97\u53E3\u51E0\u4F55\u8BCA\u65AD\u4E0D\u53EF\u7528\u3002";
-        }
-        const geoPre = add(dialog, "pre", text);
-        geoPre.id = "geometry";
-      }
-      add(dialog, "p", "\u4F1A\u8BDD\u5BC6\u94A5\u6BCF 24 \u5C0F\u65F6\u8F6E\u6362\uFF0C\u8F6E\u6362\u540E\u5DF2\u6253\u5F00\u7684\u9875\u9762\u9700\u91CD\u65B0\u52A0\u8F7D\u3002");
-      add(dialog, "p", "\u6CB9\u7334\u7248\u65E0\u6CD5\u62E6\u622A\u7F51\u7EDC Cookie \u5934\uFF1B\u7B2C\u4E09\u65B9 Cookie \u4EC5\u5C4F\u853D\u9875\u9762\u811A\u672C\u8BFB\u5199\u3002");
+      add(dialog, "p", "\u9632\u62A4\u5BC6\u94A5\u6BCF 24 \u5C0F\u65F6\u81EA\u52A8\u66F4\u6362\uFF0C\u66F4\u6362\u540E\u9700\u5237\u65B0\u5DF2\u6253\u5F00\u7684\u9875\u9762\u3002");
+      add(dialog, "p", "\u6CB9\u7334\u7248\u53EA\u80FD\u5C4F\u853D\u9875\u9762\u811A\u672C\u8BFB\u5199 Cookie\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4ECD\u7531\u6D4F\u89C8\u5668\u5904\u7406\u3002");
       const hint = add(dialog, "p");
       hint.setAttribute("role", "status");
       const footer = add(dialog, "footer");
-      add(footer, "button", "\u8F6E\u6362\u5BC6\u94A5").onclick = (event) => {
+      add(footer, "button", "\u66F4\u6362\u5BC6\u94A5").onclick = (event) => {
         if (!event.isTrusted) return;
         try {
           rotateRoot();
           update();
-          hint.textContent = "\u5BC6\u94A5\u5DF2\u8F6E\u6362\uFF0C\u5237\u65B0\u540E\u751F\u6548\u3002";
+          hint.textContent = "\u5BC6\u94A5\u5DF2\u66F4\u6362\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002";
         } catch {
-          hint.textContent = "\u5BC6\u94A5\u8F6E\u6362\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
+          hint.textContent = "\u5BC6\u94A5\u66F4\u6362\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
         }
       };
       refreshButton.onclick = (event) => {
@@ -5125,7 +4742,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
         refreshProfile2().then(() => {
           refreshButton.disabled = false;
           update();
-          hint.textContent = "\u51FA\u53E3 IP \u914D\u7F6E\u5DF2\u5237\u65B0\uFF0C\u91CD\u65B0\u52A0\u8F7D\u540E\u751F\u6548\u3002";
+          hint.textContent = "\u51FA\u53E3 IP \u5DF2\u5237\u65B0\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002";
         }).catch((error) => {
           refreshButton.disabled = false;
           hint.textContent = "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25\uFF1A" + String(error && error.message || error);
@@ -5143,26 +4760,26 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
         uaSelect.value = saved.uaPreset;
         uaSelect.disabled = !saved.enabled;
         if (!saved.enabled) {
-          uaPreview.textContent = "UA \u9884\u8BBE\uFF1A\u5DF2\u505C\u7528\u3002";
+          uaPreview.textContent = "\u6D4F\u89C8\u5668\u6807\u8BC6\uFF1A\u5DF2\u505C\u7528\u3002";
         } else if (saved.uaPreset === "native") {
           uaPreview.textContent = "\u5F53\u524D\uFF1A" + nativeUA2;
         } else {
           const built = buildUAPreset(saved.uaPreset, nativeUA2);
-          uaPreview.textContent = built ? "\u5C06\u4F7F\u7528\uFF1A" + built.userAgent : "\u5F53\u524D\u6D4F\u89C8\u5668\u7248\u672C\u65E0\u6CD5\u6784\u5EFA\u8BE5\u9884\u8BBE\u3002";
+          uaPreview.textContent = built ? "\u5237\u65B0\u540E\uFF1A" + built.userAgent : "\u5F53\u524D\u6D4F\u89C8\u5668\u7248\u672C\u4E0D\u652F\u6301\u6B64\u9884\u8BBE\u3002";
         }
         const state3 = readProfileState();
         if (!saved.ipSpoof) {
-          profileStatus.textContent = "\u51FA\u53E3 IP \u73AF\u5883\u4F2A\u88C5\u5DF2\u5173\u95ED\u3002";
+          profileStatus.textContent = "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
           profileDetail.textContent = "";
         } else {
           const [main, detail] = profileText(state3);
           profileStatus.textContent = main;
           profileDetail.textContent = detail;
         }
-        const rtcState = rtc2() ? "\u5DF2\u963B\u65AD" : "\u672A\u963B\u65AD";
-        status.textContent = `\u52A0\u8F7D\u65F6\u603B\u5F00\u5173\uFF1A${active2.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u5173\u95ED"} \xB7 WebRTC ${rtcState}` + (id ? ` \xB7 \u4F1A\u8BDD ${id}` : "") + (warning2 ? ` \xB7 ${warning2}` : "");
+        const rtcState = rtc2() ? "\u5DF2\u62E6\u622A" : "\u672A\u62E6\u622A";
+        status.textContent = `\u5F53\u524D\u9875\uFF1A${active2.enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u5173\u95ED"} \xB7 WebRTC ${rtcState}` + (id ? ` \xB7 \u4F1A\u8BDD ${id}` : "") + (warning2 ? ` \xB7 ${warning2}` : "");
         const changed = options.some((key) => saved[key] !== active2[key]) || id && loadSession().id !== id || rtc2() && !(saved.enabled && saved.webrtc);
-        hint.textContent = changed ? "\u5DF2\u4FDD\u5B58\u3002\u5237\u65B0\u5F53\u524D\u9875\u540E\u5E94\u7528\u5168\u90E8\u8BBE\u7F6E\u3002" : "\u66F4\u6539\u81EA\u52A8\u4FDD\u5B58\u3002";
+        hint.textContent = changed ? "\u5DF2\u4FDD\u5B58\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002" : "\u8BBE\u7F6E\u5DF2\u81EA\u52A8\u4FDD\u5B58\u3002";
       }
       refresh = () => {
         try {
@@ -5258,7 +4875,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
   } catch {
     if (page.top === page) {
       GM_registerMenuCommand("FP Guard \u8BBE\u7F6E", () => {
-        alert("\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u5F53\u524D\u9875\u672A\u5B89\u88C5\u9632\u62A4\u3002\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u540E\u5237\u65B0\u3002");
+        alert("\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u5F53\u524D\u9875\u672A\u542F\u7528\u9632\u62A4\u3002\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u540E\u5237\u65B0\u3002");
       });
     }
   }
@@ -5281,7 +4898,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     if (rtc) ensureFrameListener();
   }
   function needsRuntime(settings) {
-    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.fixWindowSize || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
+    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
   }
   if (active) enableRTC(active);
   if (active?.enabled && needsRuntime(active)) {
@@ -5289,10 +4906,10 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       const session = loadSession();
       sessionId = session.id;
       const profileState = readProfileState();
-      protectFrame = install7(page, active, session.key, profileState.profile);
+      protectFrame = install6(page, active, session.key, profileState.profile);
       ensureFrameListener();
     } catch {
-      warning = "\u6307\u7EB9\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u811A\u672C\u5B58\u50A8\u6743\u9650\u3002";
+      warning = "\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
     }
   }
   if (page.top === page && active?.enabled && active.ipSpoof) {
@@ -5312,7 +4929,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
         });
       }
     } catch {
-      warning += "\u8DE8\u6807\u7B7E\u9875\u540C\u6B65\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u540E\u5E94\u7528\u8BBE\u7F6E\u3002";
+      warning += "\u8DE8\u6807\u7B7E\u9875\u540C\u6B65\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u540E\u5E94\u7528\u8BBE\u7F6E\u3002";
     }
     if (page.top === page) {
       refresh = registerPanel(

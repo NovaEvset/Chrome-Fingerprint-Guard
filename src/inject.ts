@@ -3,7 +3,6 @@ import { createDiagState, installDiagSnapshot } from './diag';
 import { installCanvasProtection } from './canvas';
 import { installFontProtection } from './fonts';
 import { installGeolocationProtection } from './geolocation';
-import { installGeometryProtection } from './geometry';
 import { prepareGpuProbe } from './gpu';
 import { installLocaleProtection } from './locale';
 import { detectPlatform, deriveSiteKeys } from './session';
@@ -79,15 +78,6 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     }
     if (features.blockThirdPartyCookies && realm === G) {
       try { installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId); } catch (e) {}
-    }
-    if (features.fixWindowSize) {
-      try {
-        installGeometryProtection({
-          realm,
-          platform,
-          force: uaPreset !== 'native'
-        });
-      } catch (e) {}
     }
     if (diag) {
       installDiagSnapshot(realm, diag, () => {

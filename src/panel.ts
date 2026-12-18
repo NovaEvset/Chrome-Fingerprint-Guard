@@ -6,16 +6,15 @@ import { booleanOptions, options, readSettings, saveOption, type BooleanOption, 
 import { UA_PRESETS, buildUAPreset, normalizeUAPreset, type UAPresetId } from './ua';
 
 const labels: Record<BooleanOption, [string, string]> = {
-  enabled: ['启用防护', '设置适用于所有匹配的站点。'],
-  canvas: ['Canvas', '每个画布独立扰动，同一画布重复读取与 PNG 导出保持一致。'],
-  webgl: ['GPU 指纹（WebGL / WebGPU）', '同品牌、同能力档位内替换 GPU 型号，两项 API 共用同一身份。'],
-  audio: ['Audio', '扰动音频读取结果，保留播放数据。'],
-  fonts: ['字体列表', '按操作系统默认字体集合统一检测结果。'],
-  ipSpoof: ['时区 / 语言 / 定位', '按出口 IP 同步时区、语言与 Geolocation 代表坐标。'],
-  blockThirdPartyCookies: ['阻止第三方 Cookie', '仅屏蔽第三方帧脚本可见 Cookie；网络 Cookie 仍由浏览器处理。'],
-  fixWindowSize: ['校正窗口尺寸', '检测到不可能的 inner / outer / screen 关系时生成一致几何值。'],
-  webrtc: ['WebRTC 阻断', '阻止网页新建连接，可能影响通话。浏览器全局 UDP 策略保持原值。'],
-  diag: ['诊断计数', '统计 Canvas 调用与保护状态，仅记录计数。']
+  enabled: ['启用防护', '对所有匹配网站生效。'],
+  canvas: ['画布指纹', '为每个画布加入轻微差异，同一画布重复读取和导出结果一致。'],
+  webgl: ['显卡指纹', '让 WebGL 与 WebGPU 显示同一显卡型号，保留实际性能与画面。'],
+  audio: ['音频指纹', '为音频读取结果加入轻微差异，正常播放保持原样。'],
+  fonts: ['字体列表', '按 Windows、macOS、Linux 的默认字体列表返回结果。'],
+  ipSpoof: ['时区、语言与定位', '根据出口 IP 匹配时区、语言和定位；查询失败时继续使用最近一次结果。'],
+  blockThirdPartyCookies: ['阻止第三方 Cookie', '只屏蔽第三方嵌入内容的页面 Cookie 读写，网络请求中的 Cookie 保持原样。'],
+  webrtc: ['WebRTC 防护', '阻止网页建立 WebRTC 连接，可能影响网页通话。'],
+  diag: ['诊断统计', '记录画布相关接口的调用次数和保护状态，不保存绘制内容或图像。']
 };
 
 const css = `
@@ -46,20 +45,11 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
 `;
 
 function diagnostics(snap: DiagSnapshot): string {
-  const lines = [`${snap.siteId} · ${snap.frames} 帧`, '调用 / 已保护 / 未保护 / HTML / Offscreen'];
+  const lines = [`${snap.siteId} · ${snap.frames} 帧`, '调用 / 已保护 / 未保护 / 普通画布 / 离屏画布'];
   for (const [name, c] of Object.entries(snap.apis)) {
     lines.push(`${name}  ${c.calls} / ${c.protected} / ${c.unprotected} / ${c.canvas} / ${c.offscreen}`);
   }
   return lines.join('\n');
-}
-
-function geometryLine(prefix: string, data: any): string {
-  return prefix + 'inner ' + data.innerWidth + '×' + data.innerHeight +
-    ' · outer ' + data.outerWidth + '×' + data.outerHeight +
-    ' · screen ' + data.screenWidth + '×' + data.screenHeight +
-    ' · avail ' + data.availWidth + '×' + data.availHeight +
-    ' · X/Y ' + data.screenX + '/' + data.screenY +
-    ' · DPR ' + data.devicePixelRatio;
 }
 
 function profileText(state: ProfileState): [string, string] {
@@ -67,8 +57,8 @@ function profileText(state: ProfileState): [string, string] {
   if (!profile) {
     const error = state.error ? '：' + state.error : '';
     return [state.status === 'error'
-      ? '出口 IP 查询失败' + error + '；保持原生值。'
-      : '尚未检测到出口 IP。点击“刷新出口 IP”查询。', ''];
+      ? '出口 IP 查询失败' + error + '；暂未应用伪装。'
+      : '尚未检测出口 IP。点击“刷新出口 IP”获取。', ''];
   }
   let countryName = profile.country;
   try {
@@ -78,12 +68,12 @@ function profileText(state: ProfileState): [string, string] {
   const updated = state.checkedAt ? new Date(state.checkedAt).toLocaleString('zh-CN') : '未知';
   const prefix = state.status === 'stale' ? '（已过期，继续使用）' : '';
   return [
-    prefix + profile.ip + ' · ' + countryName + '（' + profile.country + '） · ' +
-      profile.timeZone + ' · ' + profile.languages.join(', ') +
+    prefix + profile.ip + ' · ' + countryName + '（' + profile.country + '） · 时区 ' +
+      profile.timeZone + ' · 语言 ' + profile.languages.join(', ') +
       (state.error ? ' · ' + state.error : ''),
-    '代表位置 ' + Number(profile.latitude).toFixed(4) + ', ' +
+    '参考位置 ' + Number(profile.latitude).toFixed(4) + ', ' +
       Number(profile.longitude).toFixed(4) + ' · 精度约 ' + profile.accuracy +
-      ' m · 更新 ' + updated
+      ' 米 · 更新于 ' + updated
   ];
 }
 
@@ -126,7 +116,7 @@ export function registerPanel(active: Settings, id: string, warning: string,
     profileCard.className = 'profile-card';
     const profileHead = add(profileCard, 'div', '');
     profileHead.className = 'section-head';
-    add(profileHead, 'strong', '出口 IP 环境');
+    add(profileHead, 'strong', '出口 IP 与地区');
     const refreshButton = add(profileHead, 'button', '刷新出口 IP') as HTMLButtonElement;
     const profileStatus = add(profileCard, 'p');
     profileStatus.id = 'profile-status';
@@ -151,18 +141,18 @@ export function registerPanel(active: Settings, id: string, warning: string,
           update();
         } catch {
           input.checked = !input.checked;
-          hint.textContent = '设置保存失败，请检查油猴存储权限。';
+          hint.textContent = '保存失败，请检查油猴存储权限。';
         }
       };
     }
 
     const selectCard = add(dialog, 'section');
     selectCard.className = 'select-card';
-    const selectLabel = add(selectCard, 'label', 'User-Agent 预设') as HTMLLabelElement;
+    const selectLabel = add(selectCard, 'label', '浏览器标识') as HTMLLabelElement;
     selectLabel.htmlFor = 'uaPreset';
     const uaSelect = add(selectCard, 'select') as HTMLSelectElement;
     uaSelect.id = 'uaPreset';
-    uaSelect.setAttribute('aria-label', 'User-Agent 预设');
+    uaSelect.setAttribute('aria-label', '浏览器标识');
     for (const preset of UA_PRESETS) {
       const option = add(uaSelect, 'option', preset.label) as HTMLOptionElement;
       option.value = preset.id;
@@ -175,14 +165,14 @@ export function registerPanel(active: Settings, id: string, warning: string,
         saveOption('uaPreset', normalizeUAPreset(uaSelect.value) as UAPresetId);
         update();
       } catch {
-        hint.textContent = '设置保存失败，请检查油猴存储权限。';
+        hint.textContent = '保存失败，请检查油猴存储权限。';
       }
     };
 
     if (active.enabled && active.diag && !active.canvas) {
-      add(dialog, 'p', '当前页 Canvas 防护已关闭，诊断暂停。');
+      add(dialog, 'p', '画布防护已关闭，诊断暂停。');
     } else if (active.enabled && active.diag) {
-      let text = '当前页未提供诊断计数。';
+      let text = '当前页暂无诊断数据。';
       try {
         const snap = (unsafeWindow as any).__FP_DIAG__;
         if (snap) text = diagnostics(snap);
@@ -192,40 +182,20 @@ export function registerPanel(active: Settings, id: string, warning: string,
       const diagPre = add(dialog, 'pre', text);
       diagPre.id = 'diagnostics';
     }
-    if (active.enabled && active.fixWindowSize) {
-      let text = '窗口几何：当前页未提供诊断。';
-      try {
-        const geo = (unsafeWindow as any).__FP_GEOMETRY__;
-        if (geo) {
-          const reasons = Array.isArray(geo.reasons) && geo.reasons.length
-            ? geo.reasons.join(', ') : '规则通过';
-          text = [
-            geometryLine('原始 ', geo.native),
-            geometryLine('上报 ', geo.reported),
-            '校正：' + (geo.corrected ? '已校正' : '保持原生') +
-              ' · 平台 ' + geo.platform + ' · 原因 ' + reasons
-          ].join('\n');
-        }
-      } catch {
-        text = '窗口几何诊断不可用。';
-      }
-      const geoPre = add(dialog, 'pre', text);
-      geoPre.id = 'geometry';
-    }
 
-    add(dialog, 'p', '会话密钥每 24 小时轮换，轮换后已打开的页面需重新加载。');
-    add(dialog, 'p', '油猴版无法拦截网络 Cookie 头；第三方 Cookie 仅屏蔽页面脚本读写。');
+    add(dialog, 'p', '防护密钥每 24 小时自动更换，更换后需刷新已打开的页面。');
+    add(dialog, 'p', '油猴版只能屏蔽页面脚本读写 Cookie，网络请求中的 Cookie 仍由浏览器处理。');
     const hint = add(dialog, 'p');
     hint.setAttribute('role', 'status');
     const footer = add(dialog, 'footer');
-    add(footer, 'button', '轮换密钥').onclick = event => {
+    add(footer, 'button', '更换密钥').onclick = event => {
       if (!event.isTrusted) return;
       try {
         rotateRoot();
         update();
-        hint.textContent = '密钥已轮换，刷新后生效。';
+        hint.textContent = '密钥已更换，刷新页面后生效。';
       } catch {
-        hint.textContent = '密钥轮换失败，请检查油猴存储权限。';
+        hint.textContent = '密钥更换失败，请检查油猴存储权限。';
       }
     };
     refreshButton.onclick = event => {
@@ -234,7 +204,7 @@ export function registerPanel(active: Settings, id: string, warning: string,
       refreshProfile().then(() => {
         refreshButton.disabled = false;
         update();
-        hint.textContent = '出口 IP 配置已刷新，重新加载后生效。';
+        hint.textContent = '出口 IP 已刷新，刷新页面后生效。';
       }).catch((error: any) => {
         refreshButton.disabled = false;
         hint.textContent = '出口 IP 刷新失败：' + String((error && error.message) || error);
@@ -253,17 +223,17 @@ export function registerPanel(active: Settings, id: string, warning: string,
       uaSelect.value = saved.uaPreset;
       uaSelect.disabled = !saved.enabled;
       if (!saved.enabled) {
-        uaPreview.textContent = 'UA 预设：已停用。';
+        uaPreview.textContent = '浏览器标识：已停用。';
       } else if (saved.uaPreset === 'native') {
         uaPreview.textContent = '当前：' + nativeUA;
       } else {
         const built = buildUAPreset(saved.uaPreset, nativeUA);
-        uaPreview.textContent = built ? '将使用：' + built.userAgent : '当前浏览器版本无法构建该预设。';
+        uaPreview.textContent = built ? '刷新后：' + built.userAgent : '当前浏览器版本不支持此预设。';
       }
 
       const state = readProfileState();
       if (!saved.ipSpoof) {
-        profileStatus.textContent = '出口 IP 环境伪装已关闭。';
+        profileStatus.textContent = '出口 IP 环境已关闭。';
         profileDetail.textContent = '';
       } else {
         const [main, detail] = profileText(state);
@@ -271,12 +241,12 @@ export function registerPanel(active: Settings, id: string, warning: string,
         profileDetail.textContent = detail;
       }
 
-      const rtcState = rtc() ? '已阻断' : '未阻断';
-      status.textContent = `加载时总开关：${active.enabled ? '已启用' : '已关闭'} · WebRTC ${rtcState}`
+      const rtcState = rtc() ? '已拦截' : '未拦截';
+      status.textContent = `当前页：${active.enabled ? '已启用' : '已关闭'} · WebRTC ${rtcState}`
         + (id ? ` · 会话 ${id}` : '') + (warning ? ` · ${warning}` : '');
       const changed = options.some((key: Option) => saved[key] !== active[key]) ||
         (id && loadSession().id !== id) || (rtc() && !(saved.enabled && saved.webrtc));
-      hint.textContent = changed ? '已保存。刷新当前页后应用全部设置。' : '更改自动保存。';
+      hint.textContent = changed ? '已保存，刷新页面后生效。' : '设置已自动保存。';
     }
     refresh = () => {
       try { update(); }
