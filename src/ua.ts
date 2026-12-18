@@ -194,6 +194,29 @@ function wrapUAData(orig: any, built: BuiltUA): any {
   });
 }
 
+// This function is serialized with Function.prototype.toString into Blob
+// workers, so it must stay self-contained.
+export function applyWorkerUA(G: any, built: BuiltUA): void {
+  try {
+    const proto = G && G.WorkerNavigator && G.WorkerNavigator.prototype;
+    if (!proto || !built) return;
+    const define = (prop: string, getter: () => any) => {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(proto, prop);
+        if (desc && desc.configurable === false) return;
+        Object.defineProperty(proto, prop, {
+          configurable: true,
+          enumerable: desc ? desc.enumerable : true,
+          get: getter
+        });
+      } catch (e) {}
+    };
+    define('userAgent', () => built.userAgent);
+    define('appVersion', () => built.appVersion);
+    define('platform', () => built.platform);
+  } catch (e) {}
+}
+
 export function installUA(G: any, presetId: unknown): BuiltUA | null {
   try {
     const nav = G && G.navigator;

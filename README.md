@@ -1,6 +1,6 @@
 # FP Guard · Tampermonkey
 
-基于 FP Guard 0.7.0 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
+基于 FP Guard 0.7.1 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
 
 ## 安装
 
@@ -22,6 +22,7 @@
 | 出口 IP 环境 | 顶层页面通过 `GM_xmlhttpRequest` 查询 `https://ipwho.is/`，省略凭据与 Referer，超时 8 秒；结果写入油猴存储，6 小时有效。页面加载时在配置缺失、已过期或上次失败时刷新，失败重试有 10 分钟冷却；查询失败保留上一份有效配置并标记已过期。查询结果在下次页面加载生效。 |
 | 时区 / 语言 / 定位 | 按出口 IP 设置 `Date`、`Intl` 默认时区与 `navigator.language` / `languages`，覆盖 `Geolocation` 回调与权限状态为 `granted`，坐标取时区代表点并按会话小幅偏移。只修改页面 JS 可见值，HTTP `Accept-Language` 请求头保持浏览器原生。 |
 | UA 预设 | 提供“跟随原生”、Chrome / Windows、Chrome / macOS、Chrome / Linux。按当前 Chromium 主版本生成 UA，覆盖 Navigator 与 `userAgentData`，并驱动字体、GPU 与窗口平台。只修改页面 JS 可见值，网络请求头保持浏览器原生。 |
+| Worker 环境 | 页面创建的 Blob 专用/共享 Worker 在首条脚本前应用与页面相同的时区、语言、`Date` / `Intl` 与 UA/平台设置；Trusted Types 页面通过包装策略的 `createScriptURL` 生成包装后的 Blob URL。网络 URL Worker、Service Worker、Worklet 与 Worker 内嵌套 Worker 保持原生。 |
 | 窗口尺寸 | 顶层页面检测不可能的 inner / outer / screen 关系时，按平台边框、任务栏与分辨率表生成一致几何值，同时改写 `device-width` / `device-height` 媒体查询；真实 `innerWidth/Height`、布局与 `devicePixelRatio` 保持原生。 |
 | 第三方 Cookie | 仅在第三方帧屏蔽 `document.cookie` 与 `CookieStore` 的脚本读写；服务端 `Set-Cookie`、HttpOnly Cookie 与网络请求 Cookie 仍由浏览器处理。 |
 | WebRTC | 阻断网页新建 `RTCPeerConnection`，可能影响网页通话。开启时向已运行脚本的页面同步阻断设置；解除阻断需刷新。已建立的连接会保留。 |
@@ -33,7 +34,7 @@
 
 **站点**：按顶级站点的可注册域名（eTLD+1，含私有后缀）派生各模块密钥。同站子域共享上下文。Chrome 中的跨域 iframe 优先读取 `location.ancestorOrigins`，可访问的同源子帧合并诊断计数。
 
-**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、Worker 和 Worklet 无法保证覆盖。硬件并发数、deviceMemory 与真实渲染保持原生；时区、语言、UA、窗口几何与脚本可见 Cookie 仅在启用对应开关时覆盖。IP 查询在后台完成后写入存储，当前页面刷新后使用新配置。指纹防护不能保证匿名。
+**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、网络 URL Worker、Service Worker 和 Worklet 无法保证覆盖；Blob 专用/共享 Worker 由预置代码覆盖。硬件并发数、deviceMemory 与真实渲染保持原生；时区、语言、UA、窗口几何与脚本可见 Cookie 仅在启用对应开关时覆盖。IP 查询在后台完成后写入存储，当前页面刷新后使用新配置。指纹防护不能保证匿名。
 
 ## 构建与验证
 
@@ -57,7 +58,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区、语言、定位、UA、WebGPU / WebGL、窗口几何、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
+`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区、语言、定位、UA、Blob Worker 与 Trusted Types Worker 身份一致性、WebGPU / WebGL、窗口几何、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
 
 真实油猴验收：安装后在普通网页打开设置，开启诊断并刷新，执行下列浏览器控制台代码，再次打开设置检查 `toDataURL` 的调用数及保护计数。关闭防护并刷新后，新文档应恢复原生行为。
 

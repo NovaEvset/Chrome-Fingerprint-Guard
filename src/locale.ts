@@ -7,9 +7,6 @@
 import type { LocaleProfile } from './types';
 
 const installedRealms = new WeakSet<object>();
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 interface TzParts {
   year: number;
@@ -27,12 +24,17 @@ export function installLocaleProtection(realm: any, profile: LocaleProfile): voi
     return;
   }
   try {
-    install(realm, profile);
+    applyLocale(realm, profile);
     installedRealms.add(realm);
   } catch (e) {}
 }
 
-function install(G: any, profile: LocaleProfile): void {
+// This function is serialized with Function.prototype.toString into Blob
+// workers, so it must stay self-contained.
+export function applyLocale(G: any, profile: LocaleProfile): void {
+  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const NativeDate = G.Date;
   const NativeIntl = G.Intl;
   if (typeof NativeDate !== 'function' || !NativeIntl) return;
@@ -456,8 +458,10 @@ function install(G: any, profile: LocaleProfile): void {
   patchProtoMethod(G.BigInt && G.BigInt.prototype, 'toLocaleString');
   patchProtoMethod(G.String && G.String.prototype, 'localeCompare');
 
-  const navProto = G.Navigator && G.Navigator.prototype;
+  const NavigatorCtor = G.Navigator || G.WorkerNavigator;
+  const navProto = NavigatorCtor && NavigatorCtor.prototype;
   if (navProto) {
+    const frozenLanguages = Object.freeze(languages.slice());
     try {
       const languageDesc = Object.getOwnPropertyDescriptor(navProto, 'language');
       if (!languageDesc || languageDesc.configurable !== false) {
@@ -474,7 +478,7 @@ function install(G: any, profile: LocaleProfile): void {
         Object.defineProperty(navProto, 'languages', {
           configurable: true,
           enumerable: languagesDesc ? languagesDesc.enumerable : true,
-          get() { return languages.slice(); }
+          get() { return frozenLanguages; }
         });
       }
     } catch (e) {}

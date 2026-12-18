@@ -9,9 +9,10 @@ import { installLocaleProtection } from './locale';
 import { detectPlatform, deriveSiteKeys } from './session';
 import { getOwnSiteId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
-import { installUA, presetPlatform } from './ua';
+import { installUA, presetPlatform, type BuiltUA } from './ua';
 import { installWebGLProtection } from './webgl';
 import { installWebGPUProtection } from './webgpu';
+import { installWorkerIdentityProtection } from './worker';
 import type { StoredProfile } from './ip-profile';
 import type { Settings } from './settings';
 
@@ -52,9 +53,13 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     if (features.fonts) {
       try { installFontProtection({ ...base, seed: keys.fonts }); } catch (e) {}
     }
+    let builtUA: BuiltUA | null = null;
     if (uaPreset !== 'native') {
-      try { installUA(realm, uaPreset); } catch (e) {}
+      try { builtUA = installUA(realm, uaPreset); } catch (e) {}
     }
+    const localeProfile = profile
+      ? { timeZone: profile.timeZone, languages: profile.languages }
+      : null;
     if (profile) {
       try {
         installLocaleProtection(realm, {
@@ -68,6 +73,9 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
           seed: sessionKey
         });
       } catch (e) {}
+    }
+    if (localeProfile || builtUA) {
+      try { installWorkerIdentityProtection(realm, localeProfile, builtUA); } catch (e) {}
     }
     if (features.blockThirdPartyCookies && realm === G) {
       try { installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId); } catch (e) {}

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.7.0
+// @version      0.7.1
 // @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
@@ -2753,33 +2753,33 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
 
   // src/locale.ts
   var installedRealms5 = /* @__PURE__ */ new WeakSet();
-  var DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  var MONTH_NAMES = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec"
-  ];
   function installLocaleProtection(realm, profile) {
     if (!realm || installedRealms5.has(realm)) return;
     if (!profile || !profile.timeZone || !Array.isArray(profile.languages) || !profile.languages.length) {
       return;
     }
     try {
-      install5(realm, profile);
+      applyLocale(realm, profile);
       installedRealms5.add(realm);
     } catch (e) {
     }
   }
-  function install5(G, profile) {
+  function applyLocale(G, profile) {
+    const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTH_NAMES = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec"
+    ];
     const NativeDate = G.Date;
     const NativeIntl = G.Intl;
     if (typeof NativeDate !== "function" || !NativeIntl) return;
@@ -3213,8 +3213,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     patchProtoMethod(G.Number && G.Number.prototype, "toLocaleString");
     patchProtoMethod(G.BigInt && G.BigInt.prototype, "toLocaleString");
     patchProtoMethod(G.String && G.String.prototype, "localeCompare");
-    const navProto = G.Navigator && G.Navigator.prototype;
+    const NavigatorCtor = G.Navigator || G.WorkerNavigator;
+    const navProto = NavigatorCtor && NavigatorCtor.prototype;
     if (navProto) {
+      const frozenLanguages = Object.freeze(languages.slice());
       try {
         const languageDesc = Object.getOwnPropertyDescriptor(navProto, "language");
         if (!languageDesc || languageDesc.configurable !== false) {
@@ -3235,7 +3237,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
             configurable: true,
             enumerable: languagesDesc ? languagesDesc.enumerable : true,
             get() {
-              return languages.slice();
+              return frozenLanguages;
             }
           });
         }
@@ -3836,12 +3838,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function installThirdPartyCookieGuard(realm, thirdParty) {
     if (!realm || !thirdParty || installedRealms6.has(realm)) return;
     try {
-      install6(realm);
+      install5(realm);
       installedRealms6.add(realm);
     } catch (e) {
     }
   }
-  function install6(G) {
+  function install5(G) {
     const Doc = G.Document;
     if (Doc && Doc.prototype) {
       try {
@@ -4075,6 +4077,28 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return typeof value === "function" ? value.bind(target) : value;
       }
     });
+  }
+  function applyWorkerUA(G, built) {
+    try {
+      const proto = G && G.WorkerNavigator && G.WorkerNavigator.prototype;
+      if (!proto || !built) return;
+      const define = (prop, getter) => {
+        try {
+          const desc = Object.getOwnPropertyDescriptor(proto, prop);
+          if (desc && desc.configurable === false) return;
+          Object.defineProperty(proto, prop, {
+            configurable: true,
+            enumerable: desc ? desc.enumerable : true,
+            get: getter
+          });
+        } catch (e) {
+        }
+      };
+      define("userAgent", () => built.userAgent);
+      define("appVersion", () => built.appVersion);
+      define("platform", () => built.platform);
+    } catch (e) {
+    }
   }
   function installUA(G, presetId) {
     try {
@@ -4324,6 +4348,199 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/worker.ts
+  var installedRealms9 = /* @__PURE__ */ new WeakSet();
+  var MAX_TRACKED_BLOBS = 128;
+  function installWorkerIdentityProtection(realm, localeProfile, builtUA) {
+    if (!realm || installedRealms9.has(realm)) return;
+    if (!localeProfile && !builtUA) return;
+    try {
+      install6(realm, localeProfile, builtUA);
+      installedRealms9.add(realm);
+    } catch (e) {
+    }
+  }
+  function buildPrelude(profile, builtUA) {
+    const parts = [";(function(){"];
+    if (profile) {
+      parts.push("(" + applyLocale.toString() + ")(self," + JSON.stringify({ timeZone: profile.timeZone, languages: profile.languages }) + ");");
+    }
+    if (builtUA) {
+      parts.push("(" + applyWorkerUA.toString() + ")(self," + JSON.stringify({
+        id: builtUA.id,
+        userAgent: builtUA.userAgent,
+        appVersion: builtUA.appVersion,
+        platform: builtUA.platform,
+        platformName: builtUA.platformName,
+        platformVersion: builtUA.platformVersion,
+        major: builtUA.major
+      }) + ");");
+    }
+    parts.push("})();\n");
+    return parts.join("");
+  }
+  function defineValue(owner, prop, value) {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, prop);
+      if (desc && desc.configurable === false) return;
+      Object.defineProperty(owner, prop, desc ? { ...desc, value } : { configurable: true, enumerable: true, writable: true, value });
+    } catch (e) {
+    }
+  }
+  function install6(G, profile, builtUA) {
+    const URLObject = G.URL;
+    const BlobCtor = G.Blob;
+    const originalCreate = URLObject && URLObject.createObjectURL;
+    const originalRevoke = URLObject && URLObject.revokeObjectURL;
+    if (typeof originalCreate !== "function" || typeof BlobCtor !== "function") return;
+    const prelude = buildPrelude(profile, builtUA);
+    const blobUrls = /* @__PURE__ */ new Map();
+    const wrappersByOriginal = /* @__PURE__ */ new Map();
+    function isBlob(value) {
+      if (!value || typeof value !== "object") return false;
+      if (typeof BlobCtor === "function" && value instanceof BlobCtor) return true;
+      return Object.prototype.toString.call(value) === "[object Blob]";
+    }
+    function createNative(blob) {
+      try {
+        const url = Reflect.apply(originalCreate, URLObject, [blob]);
+        return typeof url === "string" ? url : null;
+      } catch (e) {
+        return null;
+      }
+    }
+    function remember(url, blob) {
+      blobUrls.set(url, blob);
+      if (blobUrls.size > MAX_TRACKED_BLOBS) {
+        const oldest = blobUrls.keys().next().value;
+        if (typeof oldest === "string") blobUrls.delete(oldest);
+      }
+    }
+    const wrappedCreate = new Proxy(originalCreate, {
+      apply(target, thisArg, args) {
+        const url = Reflect.apply(target, thisArg, args);
+        try {
+          if (typeof url === "string" && url.indexOf("blob:") === 0 && isBlob(args[0])) {
+            remember(url, args[0]);
+          }
+        } catch (e) {
+        }
+        return url;
+      }
+    });
+    defineValue(URLObject, "createObjectURL", wrappedCreate);
+    if (typeof originalRevoke === "function") {
+      const wrappedRevoke = new Proxy(originalRevoke, {
+        apply(target, thisArg, args) {
+          try {
+            const url = args[0];
+            if (typeof url === "string") {
+              blobUrls.delete(url);
+              const wrappers = wrappersByOriginal.get(url);
+              if (wrappers) {
+                wrappersByOriginal.delete(url);
+                for (const wrapperUrl of wrappers) {
+                  try {
+                    Reflect.apply(originalRevoke, URLObject, [wrapperUrl]);
+                  } catch (e) {
+                  }
+                }
+              }
+            }
+          } catch (e) {
+          }
+          return Reflect.apply(target, thisArg, args);
+        }
+      });
+      defineValue(URLObject, "revokeObjectURL", wrappedRevoke);
+    }
+    function wrapBlobUrl(url, blob) {
+      try {
+        const wrappedBlob = new BlobCtor([prelude, blob], { type: blob.type || "" });
+        const wrappedUrl = createNative(wrappedBlob);
+        if (!wrappedUrl) return null;
+        const list = wrappersByOriginal.get(url);
+        if (list) list.push(wrappedUrl);
+        else wrappersByOriginal.set(url, [wrappedUrl]);
+        return wrappedUrl;
+      } catch (e) {
+        return null;
+      }
+    }
+    const policyProto = G.TrustedTypePolicyFactory && G.TrustedTypePolicyFactory.prototype;
+    const createPolicyOwner = policyProto && typeof policyProto.createPolicy === "function" ? policyProto : G.trustedTypes;
+    const nativeCreatePolicy = createPolicyOwner && createPolicyOwner.createPolicy;
+    if (typeof nativeCreatePolicy === "function") {
+      const wrappedCreatePolicy = new Proxy(nativeCreatePolicy, {
+        apply(target, thisArg, args) {
+          try {
+            const rules2 = args[1];
+            if (rules2 && typeof rules2 === "object" && typeof rules2.createScriptURL === "function") {
+              const originalRule = rules2.createScriptURL;
+              const wrappedRule = new Proxy(originalRule, {
+                apply(ruleTarget, ruleThis, ruleArgs) {
+                  try {
+                    const value = ruleArgs[0];
+                    if (typeof value === "string" && value.indexOf("blob:") === 0 && blobUrls.has(value)) {
+                      const wrappedUrl = wrapBlobUrl(value, blobUrls.get(value));
+                      if (wrappedUrl) {
+                        const nextRuleArgs = ruleArgs.slice();
+                        nextRuleArgs[0] = wrappedUrl;
+                        return Reflect.apply(ruleTarget, ruleThis, nextRuleArgs);
+                      }
+                    }
+                  } catch (e) {
+                  }
+                  return Reflect.apply(ruleTarget, ruleThis, ruleArgs);
+                }
+              });
+              const nextRules = Object.create(rules2);
+              Object.defineProperty(nextRules, "createScriptURL", {
+                configurable: true,
+                enumerable: true,
+                writable: true,
+                value: wrappedRule
+              });
+              const nextArgs = args.slice();
+              nextArgs[1] = nextRules;
+              return Reflect.apply(target, thisArg, nextArgs);
+            }
+          } catch (e) {
+          }
+          return Reflect.apply(target, thisArg, args);
+        }
+      });
+      defineValue(createPolicyOwner, "createPolicy", wrappedCreatePolicy);
+    }
+    function wrapConstructor(ctor) {
+      if (typeof ctor !== "function") return ctor;
+      return new Proxy(ctor, {
+        construct(target, args, newTarget) {
+          try {
+            const scriptArg = args[0];
+            const candidate = typeof scriptArg === "string" ? scriptArg : scriptArg && typeof scriptArg === "object" && typeof scriptArg.href === "string" ? scriptArg.href : null;
+            if (candidate && candidate.indexOf("blob:") === 0 && blobUrls.has(candidate)) {
+              const wrappedUrl = wrapBlobUrl(candidate, blobUrls.get(candidate));
+              if (wrappedUrl) {
+                const nextArgs = args.slice();
+                nextArgs[0] = wrappedUrl;
+                return Reflect.construct(target, nextArgs, newTarget);
+              }
+            }
+          } catch (e) {
+          }
+          return Reflect.construct(target, args, newTarget);
+        }
+      });
+    }
+    const wrappedWorker = wrapConstructor(G.Worker);
+    if (wrappedWorker !== G.Worker) defineValue(G, "Worker", wrappedWorker);
+    if (typeof G.SharedWorker === "function") {
+      const wrappedShared = wrapConstructor(G.SharedWorker);
+      if (wrappedShared !== G.SharedWorker) defineValue(G, "SharedWorker", wrappedShared);
+    }
+  }
+
   // src/inject.ts
   function install7(G, features, sessionKey, storedProfile) {
     const siteId = getTopLevelSiteId(G);
@@ -4373,12 +4590,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         } catch (e) {
         }
       }
+      let builtUA = null;
       if (uaPreset !== "native") {
         try {
-          installUA(realm, uaPreset);
+          builtUA = installUA(realm, uaPreset);
         } catch (e) {
         }
       }
+      const localeProfile = profile ? { timeZone: profile.timeZone, languages: profile.languages } : null;
       if (profile) {
         try {
           installLocaleProtection(realm, {
@@ -4391,6 +4610,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
             accuracy: profile.accuracy,
             seed: sessionKey
           });
+        } catch (e) {
+        }
+      }
+      if (localeProfile || builtUA) {
+        try {
+          installWorkerIdentityProtection(realm, localeProfile, builtUA);
         } catch (e) {
         }
       }

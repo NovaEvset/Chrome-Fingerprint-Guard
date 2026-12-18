@@ -17,6 +17,65 @@ function check(name, ok, detail) {
 }
 function warn(message) { console.warn('WARN  ' + message); }
 
+function probeBlobWorker(target, workerOptions) {
+  return target.evaluate((options) => new Promise((resolve) => {
+    const code = `const value = {
+      language: navigator.language,
+      languages: Array.from(navigator.languages),
+      languageFrozen: Object.isFrozen(navigator.languages),
+      languageStable: navigator.languages === navigator.languages,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      offset: new Date(Date.now()).getTimezoneOffset(),
+      platform: navigator.platform,
+      userAgent: navigator.userAgent
+    };
+    onmessage = (event) => { value.doubled = event.data * 2; postMessage(value); };`;
+    const blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const worker = options ? new Worker(blobUrl, options) : new Worker(blobUrl);
+    const timer = setTimeout(() => {
+      worker.terminate(); URL.revokeObjectURL(blobUrl); resolve({ timeout: true });
+    }, 5000);
+    worker.onmessage = (event) => {
+      clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(blobUrl);
+      resolve({
+        ...event.data,
+        workerNative: Function.prototype.toString.call(Worker).includes('[native code]')
+      });
+    };
+    worker.onerror = (event) => {
+      clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(blobUrl);
+      resolve({ error: event.message || 'worker error' });
+    };
+    worker.postMessage(21);
+  }), workerOptions || null);
+}
+
+function workerMatches(worker, state) {
+  return !!worker && !worker.error && !worker.timeout &&
+    worker.language === state.language &&
+    worker.languages.join(',') === state.languages.join(',') &&
+    worker.languageFrozen && worker.languageStable &&
+    worker.timeZone === state.timeZone &&
+    worker.offset === state.offset &&
+    worker.platform === state.platform &&
+    worker.userAgent === state.ua &&
+    worker.doubled === 42 && worker.workerNative;
+}
+
+function probeTrustedWorker(target) {
+  return target.evaluate(() => window.__ttWorker(`const value = {
+    language: navigator.language,
+    languages: Array.from(navigator.languages),
+    languageFrozen: Object.isFrozen(navigator.languages),
+    languageStable: navigator.languages === navigator.languages,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    offset: new Date(Date.now()).getTimezoneOffset(),
+    platform: navigator.platform,
+    userAgent: navigator.userAgent
+  };
+  onmessage = (event) => { value.doubled = event.data * 2; postMessage(value); };`));
+}
+
 const metadata = INJECT.split('// ==/UserScript==')[0];
 check('metadata grants cross-origin IP lookup',
   /@grant\s+GM_xmlhttpRequest/.test(metadata) && /@connect\s+ipwho\.is/.test(metadata));
@@ -47,6 +106,37 @@ const server = https.createServer({
   if (u.pathname === '/top') {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end(`<!doctype html><body><iframe id="frame3p" src="https://b.example2.test:${port}/frame"></iframe></body>`);
+    return;
+  }
+  if (u.pathname === '/tt') {
+    res.writeHead(200, {
+      'content-type': 'text/html',
+      'content-security-policy': "default-src 'self'; script-src 'nonce-tt' 'unsafe-eval'; " +
+        "worker-src blob:; require-trusted-types-for 'script'; trusted-types default"
+    });
+    res.end(`<!doctype html><body><script nonce="tt">
+      window.__ttWorker = (code) => new Promise((resolve) => {
+        const policy = window.__ttPolicy || (window.__ttPolicy = trustedTypes.createPolicy('default', {
+          createScriptURL: (value) => value
+        }));
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const trusted = policy.createScriptURL(url);
+        const worker = new Worker(trusted);
+        const timer = setTimeout(() => { worker.terminate(); resolve({ timeout: true }); }, 5000);
+        worker.onmessage = (event) => {
+          clearTimeout(timer); worker.terminate();
+          resolve({
+            ...event.data,
+            workerNative: Function.prototype.toString.call(Worker).includes('[native code]')
+          });
+        };
+        worker.onerror = (event) => {
+          clearTimeout(timer); worker.terminate();
+          resolve({ error: event.message || 'worker error' });
+        };
+        worker.postMessage(21);
+      });
+    </script></body>`);
     return;
   }
   if (u.pathname === '/frame') {
@@ -195,12 +285,27 @@ try {
   await page.waitForTimeout(300);
   const macState = await page.evaluate(() => ({
     ua: navigator.userAgent, platform: navigator.platform,
+    language: navigator.language, languages: Array.from(navigator.languages),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    offset: new Date(Date.now()).getTimezoneOffset(),
     geomPlatform: globalThis.__FP_GEOMETRY__ && globalThis.__FP_GEOMETRY__.platform
   }));
   check('UA preset updates JS identity and geometry platform',
     macState.ua.includes('Macintosh; Intel Mac OS X 10_15_7') &&
     macState.platform === 'MacIntel' && macState.geomPlatform === 'mac',
     JSON.stringify(macState));
+  const macWorker = await probeBlobWorker(page);
+  check('Blob worker follows the selected UA and IP profile',
+    workerMatches(macWorker, macState), JSON.stringify(macWorker));
+  const macModuleWorker = await probeBlobWorker(page, { type: 'module' });
+  check('module Blob worker follows the selected UA and IP profile',
+    workerMatches(macModuleWorker, macState), JSON.stringify(macModuleWorker));
+  const ttPage = await context.newPage();
+  await ttPage.goto(url.replace(/\/top$/, '/tt'), { waitUntil: 'load' });
+  const ttWorker = await probeTrustedWorker(ttPage);
+  check('Trusted Types Blob worker follows the selected UA and IP profile',
+    workerMatches(ttWorker, macState), JSON.stringify(ttWorker));
+  await ttPage.close();
 
   const blockedContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   try {
@@ -251,11 +356,16 @@ try {
   await page.waitForTimeout(300);
   const nyState = await page.evaluate(() => ({
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    language: navigator.language, languages: Array.from(navigator.languages)
+    language: navigator.language, languages: Array.from(navigator.languages),
+    offset: new Date(Date.now()).getTimezoneOffset(),
+    ua: navigator.userAgent, platform: navigator.platform
   }));
   check('reload applies the changed timezone and language',
     nyState.timeZone === 'America/New_York' && nyState.language === 'en-US' &&
     nyState.languages.join(',') === 'en-US,en', JSON.stringify(nyState));
+  const nyWorker = await probeBlobWorker(page);
+  check('Blob worker follows the changed timezone and language after reload',
+    workerMatches(nyWorker, nyState), JSON.stringify(nyWorker));
 
   await page.evaluate(() => { window.__gmFail = true; });
   await page.evaluate(() => menu.open());
