@@ -22,7 +22,7 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
   const uaPreset = features.uaPreset;
   const platform = presetPlatform(uaPreset) || detectPlatform(G);
   const keys = deriveSiteKeys(sessionKey, siteId);
-  const profile = features.ipSpoof && storedProfile ? storedProfile : null;
+  const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
 
   let isSubframe = false;
   try { isSubframe = G.top !== G; } catch (e) { isSubframe = true; }
@@ -57,15 +57,15 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     if (uaPreset !== 'native') {
       try { builtUA = installUA(realm, uaPreset); } catch (e) {}
     }
-    const localeProfile = profile
-      ? { timeZone: profile.timeZone, languages: profile.languages }
-      : null;
-    if (profile) {
+    const localeProfile = profile ? {
+      ...(features.ipSpoof ? { timeZone: profile.timeZone } : {}),
+      ...(features.languageSpoof ? { languages: profile.languages } : {})
+    } : null;
+    if (localeProfile) {
+      try { installLocaleProtection(realm, localeProfile); } catch (e) {}
+    }
+    if (features.ipSpoof && profile) {
       try {
-        installLocaleProtection(realm, {
-          timeZone: profile.timeZone,
-          languages: profile.languages
-        });
         installGeolocationProtection(realm, {
           latitude: profile.latitude,
           longitude: profile.longitude,

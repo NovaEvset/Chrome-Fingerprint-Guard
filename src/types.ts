@@ -3,8 +3,8 @@ import type { DiagState } from './diag';
 export type Platform = 'win' | 'mac' | 'linux';
 
 export interface LocaleProfile {
-  timeZone: string;
-  languages: string[];
+  timeZone?: string;
+  languages?: string[];
 }
 
 export interface PatchOptions {

@@ -308,10 +308,58 @@ try {
       (await frame.evaluate(() => document.cookie)).includes('third=1'));
   }
 
+  const nativeContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  await nativeContext.addInitScript({ content: initScript({ ipSpoof: false }, true, TOKYO) });
+  const nativePage = await nativeContext.newPage();
+  await nativePage.goto(url, { waitUntil: 'load' });
+  await nativePage.waitForTimeout(300);
+  const nativeState = await nativePage.evaluate(async () => ({
+    language: navigator.language,
+    languages: Array.from(navigator.languages),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    locale: Intl.DateTimeFormat().resolvedOptions().locale,
+    offset: new Date().getTimezoneOffset(),
+    permission: (await navigator.permissions.query({ name: 'geolocation' })).state
+  }));
+  const legacyStored = await nativePage.evaluate(() => localStorage.getItem('languageSpoof'));
+  await nativePage.evaluate(() => menu.open());
+  await nativePage.getByRole('dialog').waitFor();
+  const legacyBefore = {
+    ipSpoof: await nativePage.locator('#ipSpoof').isChecked(),
+    languageSpoof: await nativePage.locator('#languageSpoof').isChecked()
+  };
+  await nativePage.locator('#ipSpoof').check();
+  await Promise.all([
+    nativePage.waitForEvent('load'),
+    nativePage.getByRole('button', { name: '应用并刷新当前页' }).click()
+  ]);
+  await nativePage.waitForTimeout(300);
+  await nativePage.evaluate(() => menu.open());
+  await nativePage.getByRole('dialog').waitFor();
+  const legacyAfter = {
+    ipSpoof: await nativePage.locator('#ipSpoof').isChecked(),
+    languageSpoof: await nativePage.locator('#languageSpoof').isChecked()
+  };
+  check('legacy settings persist language off when timezone is enabled',
+    legacyStored === 'false' &&
+    legacyBefore.ipSpoof === false && legacyBefore.languageSpoof === false &&
+    legacyAfter.ipSpoof === true && legacyAfter.languageSpoof === false,
+    JSON.stringify({ legacyStored, legacyBefore, legacyAfter }));
+  await nativeContext.close();
+
+  const readLocaleState = () => page.evaluate(async () => ({
+    language: navigator.language,
+    languages: Array.from(navigator.languages),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    locale: Intl.DateTimeFormat().resolvedOptions().locale,
+    offset: new Date().getTimezoneOffset(),
+    permission: (await navigator.permissions.query({ name: 'geolocation' })).state
+  }));
+
   await page.evaluate(() => menu.open());
   await page.getByRole('dialog').waitFor();
   check('panel exposes settings, profile and UA controls',
-    (await page.getByRole('checkbox').count()) === 9 &&
+    (await page.getByRole('checkbox').count()) === 10 &&
     (await page.locator('#uaPreset option').count()) === 4 &&
     (await page.locator('#fixWindowSize').count()) === 0 &&
     (await page.locator('#geometry').count()) === 0 &&
@@ -319,6 +367,68 @@ try {
     (await page.locator('#profile-status').innerText()).includes('Asia/Tokyo') &&
     (await page.locator('dialog').innerText()).includes('页面 Cookie'),
     await page.locator('dialog').innerText());
+
+  await page.locator('#languageSpoof').uncheck();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: '应用并刷新当前页' }).click()
+  ]);
+  await page.waitForTimeout(300);
+  const timeZoneOnly = await readLocaleState();
+  const timeZoneOnlySurface = await probeNativeSurface(page);
+  const timeZoneOnlyWorker = await probeBlobWorker(page);
+  check('timezone and geolocation stay active when language is off',
+    timeZoneOnly.timeZone === 'Asia/Tokyo' && timeZoneOnly.offset === -540 &&
+    timeZoneOnly.language === nativeState.language &&
+    timeZoneOnly.languages.join(',') === nativeState.languages.join(',') &&
+    timeZoneOnly.locale === nativeState.locale &&
+    timeZoneOnly.permission === 'granted' && nativeSurfaceOk(timeZoneOnlySurface),
+    JSON.stringify({ timeZoneOnly, nativeState }));
+  check('Blob worker keeps timezone when language is off',
+    timeZoneOnlyWorker.timeZone === 'Asia/Tokyo' && timeZoneOnlyWorker.offset === -540 &&
+    timeZoneOnlyWorker.language === nativeState.language &&
+    timeZoneOnlyWorker.languages.join(',') === nativeState.languages.join(','),
+    JSON.stringify(timeZoneOnlyWorker));
+
+  await page.evaluate(() => menu.open());
+  await page.getByRole('dialog').waitFor();
+  await page.locator('#ipSpoof').uncheck();
+  await page.locator('#languageSpoof').check();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: '应用并刷新当前页' }).click()
+  ]);
+  await page.waitForTimeout(300);
+  const languageOnly = await readLocaleState();
+  const languageOnlySurface = await probeNativeSurface(page);
+  const languageOnlyWorker = await probeBlobWorker(page);
+  check('language stays active when timezone and geolocation are off',
+    languageOnly.language === 'ja-JP' &&
+    languageOnly.languages.join(',') === 'ja-JP,ja' &&
+    languageOnly.locale === 'ja-JP' &&
+    languageOnly.timeZone === nativeState.timeZone &&
+    languageOnly.offset === nativeState.offset &&
+    languageOnly.permission === nativeState.permission &&
+    nativeSurfaceOk(languageOnlySurface),
+    JSON.stringify({ languageOnly, nativeState }));
+  check('Blob worker keeps language when timezone is off',
+    languageOnlyWorker.language === 'ja-JP' &&
+    languageOnlyWorker.languages.join(',') === 'ja-JP,ja' &&
+    languageOnlyWorker.timeZone === nativeState.timeZone &&
+    languageOnlyWorker.offset === nativeState.offset,
+    JSON.stringify(languageOnlyWorker));
+
+  await page.evaluate(() => menu.open());
+  await page.getByRole('dialog').waitFor();
+  await page.locator('#ipSpoof').check();
+  await page.locator('#languageSpoof').check();
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.getByRole('button', { name: '应用并刷新当前页' }).click()
+  ]);
+  await page.waitForTimeout(300);
+  await page.evaluate(() => menu.open());
+  await page.getByRole('dialog').waitFor();
 
   await page.locator('#uaPreset').focus();
   await page.keyboard.press('Home');

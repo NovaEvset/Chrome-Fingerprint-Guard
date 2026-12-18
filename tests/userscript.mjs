@@ -60,8 +60,10 @@ try {
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();
-  assert.equal(await page.getByRole('checkbox').count(), 9);
+  assert.equal(await page.getByRole('checkbox').count(), 10);
   assert.equal(await page.locator('#diag').isChecked(), false);
+  assert.equal(await page.locator('#ipSpoof').isChecked(), true);
+  assert.equal(await page.locator('#languageSpoof').isChecked(), true);
   assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });

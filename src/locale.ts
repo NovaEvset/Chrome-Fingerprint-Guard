@@ -1,4 +1,5 @@
-// Timezone, language and default-locale spoofing for a page realm.
+// Timezone and language spoofing for a page realm. Each part can be enabled
+// independently through the fields present in LocaleProfile.
 //
 // The timezone is evaluated with the realm's native Intl formatter for each
 // timestamp, so DST transitions and historical non-whole-hour offsets stay
@@ -20,11 +21,17 @@ interface TzParts {
 
 export function installLocaleProtection(realm: any, profile: LocaleProfile): void {
   if (!realm || installedRealms.has(realm)) return;
-  if (!profile || !profile.timeZone || !Array.isArray(profile.languages) || !profile.languages.length) {
-    return;
-  }
+  if (!profile || typeof profile !== 'object') return;
+  const timeZone = typeof profile.timeZone === 'string' && profile.timeZone ? profile.timeZone : '';
+  const languages = Array.isArray(profile.languages)
+    ? profile.languages.filter((value: any) => typeof value === 'string' && value.length > 0)
+    : [];
+  if (!timeZone && languages.length === 0) return;
+  const next: LocaleProfile = {};
+  if (timeZone) next.timeZone = timeZone;
+  if (languages.length > 0) next.languages = languages;
   try {
-    applyLocale(realm, profile);
+    applyLocale(realm, next);
     installedRealms.add(realm);
   } catch (e) {}
 }
@@ -41,28 +48,41 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
   const NativeDTF = NativeIntl.DateTimeFormat;
   if (typeof NativeDTF !== 'function') return;
 
-  const timeZone = profile.timeZone;
-  const languages = profile.languages.slice();
+  const source: any = profile && typeof profile === 'object' ? profile : {};
+  const requestedTimeZone = typeof source.timeZone === 'string' ? source.timeZone : '';
+  let timeZone = '';
+  if (requestedTimeZone) {
+    try {
+      new NativeDTF('en-US', { timeZone: requestedTimeZone }).format(0);
+      timeZone = requestedTimeZone;
+    } catch (e) {}
+  }
+  const languages: string[] = Array.isArray(source.languages)
+    ? source.languages.filter((value: any) => typeof value === 'string' && value.length > 0)
+    : [];
+  const spoofTimeZone = !!timeZone;
+  const spoofLanguage = languages.length > 0;
+  if (!spoofTimeZone && !spoofLanguage) return;
   const defaultLocale = languages[0] || 'en-US';
 
-  let timeValidator = false;
-  try {
-    new NativeDTF('en-US', { timeZone }).format(0);
-    timeValidator = true;
-  } catch (e) {}
-  if (!timeValidator) return;
-
-  const partsFormatter = new NativeDTF('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  });
-  const nameFormatter = new NativeDTF('en-US', { timeZone, timeZoneName: 'long' });
+  let partsFormatter: any = null;
+  let nameFormatter: any = null;
+  if (spoofTimeZone) {
+    partsFormatter = new NativeDTF('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+    nameFormatter = new NativeDTF(spoofLanguage ? defaultLocale : undefined, {
+      timeZone,
+      timeZoneName: 'long'
+    });
+  }
 
   let cachedMs = NaN;
   let cachedParts: TzParts | null = null;
@@ -231,116 +251,167 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     } catch (e) {}
   }
 
-  const getters: Record<string, (p: TzParts, ms: number) => number> = {
-    getFullYear: (p) => p.year,
-    getMonth: (p) => p.month - 1,
-    getDate: (p) => p.day,
-    getDay: (p) => weekday(p),
-    getHours: (p) => p.hour,
-    getMinutes: (p) => p.minute,
-    getSeconds: (p) => p.second,
-    getMilliseconds: (p) => p.ms
-  };
-  for (const [name, reader] of Object.entries(getters)) {
-    replaceMethod(proto, name, function (this: any) {
+  if (spoofTimeZone) {
+    const getters: Record<string, (p: TzParts, ms: number) => number> = {
+      getFullYear: (p) => p.year,
+      getMonth: (p) => p.month - 1,
+      getDate: (p) => p.day,
+      getDay: (p) => weekday(p),
+      getHours: (p) => p.hour,
+      getMinutes: (p) => p.minute,
+      getSeconds: (p) => p.second,
+      getMilliseconds: (p) => p.ms
+    };
+    for (const [name, reader] of Object.entries(getters)) {
+      replaceMethod(proto, name, function (this: any) {
+        const ms = timeOf(this);
+        const p = partsOf(ms);
+        return p ? reader(p, ms) : NaN;
+      });
+    }
+    replaceMethod(proto, 'getYear', function (this: any) {
       const ms = timeOf(this);
       const p = partsOf(ms);
-      return p ? reader(p, ms) : NaN;
+      return p ? p.year - 1900 : NaN;
     });
+    replaceMethod(proto, 'getTimezoneOffset', function (this: any) {
+      const ms = timeOf(this);
+      if (!Number.isFinite(ms)) return NaN;
+      return -Math.round(offsetMs(ms) / 60000);
+    });
+
+    replaceMethod(proto, 'setFullYear', function (this: any, year: any, month?: any, day?: any) {
+      const p = currentParts(timeOf(this));
+      p.year = toNumber(year);
+      if (month !== undefined) p.month = toNumber(month) + 1;
+      if (day !== undefined) p.day = toNumber(day);
+      if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) {
+        Reflect.apply(nativeSetTime, this, [NaN]);
+        return NaN;
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setYear', function (this: any, year: any) {
+      let value = Number(year);
+      if (Number.isFinite(value)) {
+        if (0 <= value && value <= 99) value += 1900;
+        else if (1900 <= value && value <= 1999) value -= 1900;
+      }
+      return (proto.setFullYear as Function).call(this, value);
+    });
+    replaceMethod(proto, 'setMonth', function (this: any, month: any, day?: any) {
+      const p = currentParts(timeOf(this));
+      p.month = toNumber(month) + 1;
+      if (day !== undefined) p.day = toNumber(day);
+      if (!Number.isFinite(p.month) || !Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setDate', function (this: any, day: any) {
+      const p = currentParts(timeOf(this));
+      p.day = toNumber(day);
+      if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setHours', function (this: any, hour: any, minute?: any, second?: any, ms?: any) {
+      const p = currentParts(timeOf(this));
+      p.hour = toNumber(hour);
+      if (minute !== undefined) p.minute = toNumber(minute);
+      if (second !== undefined) p.second = toNumber(second);
+      if (ms !== undefined) p.ms = toNumber(ms);
+      if (![p.hour, p.minute, p.second, p.ms].every(Number.isFinite)) {
+        return Reflect.apply(nativeSetTime, this, [NaN]);
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setMinutes', function (this: any, minute: any, second?: any, ms?: any) {
+      const p = currentParts(timeOf(this));
+      p.minute = toNumber(minute);
+      if (second !== undefined) p.second = toNumber(second);
+      if (ms !== undefined) p.ms = toNumber(ms);
+      if (![p.minute, p.second, p.ms].every(Number.isFinite)) {
+        return Reflect.apply(nativeSetTime, this, [NaN]);
+      }
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setSeconds', function (this: any, second: any, ms?: any) {
+      const p = currentParts(timeOf(this));
+      p.second = toNumber(second);
+      if (ms !== undefined) p.ms = toNumber(ms);
+      if (![p.second, p.ms].every(Number.isFinite)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+    replaceMethod(proto, 'setMilliseconds', function (this: any, ms: any) {
+      const p = currentParts(timeOf(this));
+      p.ms = toNumber(ms);
+      if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
+      return setLocal(this, p);
+    });
+
+    replaceMethod(proto, 'toString', function (this: any) {
+      return fullDateString(timeOf(this));
+    });
+    replaceMethod(proto, 'toDateString', function (this: any) {
+      return dateString(timeOf(this));
+    });
+    replaceMethod(proto, 'toTimeString', function (this: any) {
+      return timeString(timeOf(this));
+    });
+
+    const nativeParse = NativeDate.parse;
+    replaceMethod(NativeDate, 'parse', function (value: any) {
+      const text = String(value);
+      const local = parseLocalString(text);
+      return local === null ? Reflect.apply(nativeParse, NativeDate, [text]) : local;
+    });
+
+    function buildDate(args: any[]): any {
+      if (args.length === 0) return new NativeDate();
+      if (args.length === 1) {
+        const value = args[0];
+        if (typeof value === 'string') {
+          const parsed = parseLocalString(value);
+          return new NativeDate(parsed === null ? value : parsed);
+        }
+        return new NativeDate(value);
+      }
+      const values = args.map((value) => Number(value));
+      while (values.length < 7) values.push(0);
+      if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
+      return new NativeDate(localToUtcMs({
+        year: values[0], month: values[1] + 1, day: values[2],
+        hour: values[3], minute: values[4], second: values[5], ms: values[6]
+      }));
+    }
+
+    const DateProxy = new Proxy(NativeDate, {
+      construct(target, args, newTarget) {
+        const value = buildDate(args);
+        if (newTarget && newTarget !== DateProxy && newTarget !== target) {
+          return Reflect.construct(target, [value.getTime()], newTarget);
+        }
+        return value;
+      },
+      apply() {
+        return fullDateString(NativeDate.now());
+      }
+    });
+    try {
+      Object.defineProperty(NativeDate.prototype, 'constructor', {
+        configurable: true, writable: true, value: DateProxy
+      });
+    } catch (e) {}
+    try {
+      Object.defineProperty(G, 'Date', {
+        configurable: true, writable: true, value: DateProxy
+      });
+    } catch (e) {}
   }
-  replaceMethod(proto, 'getYear', function (this: any) {
-    const ms = timeOf(this);
-    const p = partsOf(ms);
-    return p ? p.year - 1900 : NaN;
-  });
-  replaceMethod(proto, 'getTimezoneOffset', function (this: any) {
-    const ms = timeOf(this);
-    if (!Number.isFinite(ms)) return NaN;
-    return -Math.round(offsetMs(ms) / 60000);
-  });
-
-  replaceMethod(proto, 'setFullYear', function (this: any, year: any, month?: any, day?: any) {
-    const p = currentParts(timeOf(this));
-    p.year = toNumber(year);
-    if (month !== undefined) p.month = toNumber(month) + 1;
-    if (day !== undefined) p.day = toNumber(day);
-    if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) {
-      Reflect.apply(nativeSetTime, this, [NaN]);
-      return NaN;
-    }
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setYear', function (this: any, year: any) {
-    let value = Number(year);
-    if (Number.isFinite(value)) {
-      if (0 <= value && value <= 99) value += 1900;
-      else if (1900 <= value && value <= 1999) value -= 1900;
-    }
-    return (proto.setFullYear as Function).call(this, value);
-  });
-  replaceMethod(proto, 'setMonth', function (this: any, month: any, day?: any) {
-    const p = currentParts(timeOf(this));
-    p.month = toNumber(month) + 1;
-    if (day !== undefined) p.day = toNumber(day);
-    if (!Number.isFinite(p.month) || !Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setDate', function (this: any, day: any) {
-    const p = currentParts(timeOf(this));
-    p.day = toNumber(day);
-    if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setHours', function (this: any, hour: any, minute?: any, second?: any, ms?: any) {
-    const p = currentParts(timeOf(this));
-    p.hour = toNumber(hour);
-    if (minute !== undefined) p.minute = toNumber(minute);
-    if (second !== undefined) p.second = toNumber(second);
-    if (ms !== undefined) p.ms = toNumber(ms);
-    if (![p.hour, p.minute, p.second, p.ms].every(Number.isFinite)) {
-      return Reflect.apply(nativeSetTime, this, [NaN]);
-    }
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setMinutes', function (this: any, minute: any, second?: any, ms?: any) {
-    const p = currentParts(timeOf(this));
-    p.minute = toNumber(minute);
-    if (second !== undefined) p.second = toNumber(second);
-    if (ms !== undefined) p.ms = toNumber(ms);
-    if (![p.minute, p.second, p.ms].every(Number.isFinite)) {
-      return Reflect.apply(nativeSetTime, this, [NaN]);
-    }
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setSeconds', function (this: any, second: any, ms?: any) {
-    const p = currentParts(timeOf(this));
-    p.second = toNumber(second);
-    if (ms !== undefined) p.ms = toNumber(ms);
-    if (![p.second, p.ms].every(Number.isFinite)) return Reflect.apply(nativeSetTime, this, [NaN]);
-    return setLocal(this, p);
-  });
-  replaceMethod(proto, 'setMilliseconds', function (this: any, ms: any) {
-    const p = currentParts(timeOf(this));
-    p.ms = toNumber(ms);
-    if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
-    return setLocal(this, p);
-  });
-
-  replaceMethod(proto, 'toString', function (this: any) {
-    return fullDateString(timeOf(this));
-  });
-  replaceMethod(proto, 'toDateString', function (this: any) {
-    return dateString(timeOf(this));
-  });
-  replaceMethod(proto, 'toTimeString', function (this: any) {
-    return timeString(timeOf(this));
-  });
 
   function localeFormat(thisArg: any, args: IArguments | any[], kind: 'datetime' | 'date' | 'time'): string {
     const ms = timeOf(thisArg);
     if (!Number.isFinite(ms)) return 'Invalid Date';
     let locales = args[0];
-    if (locales === undefined || locales === null) locales = defaultLocale;
+    if (spoofLanguage && (locales === undefined || locales === null)) locales = defaultLocale;
     let options = args[1];
     if (options === undefined || options === null || typeof options !== 'object') {
       options = kind === 'date'
@@ -352,150 +423,107 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     } else {
       options = { ...options };
     }
-    if (options.timeZone === undefined) options.timeZone = timeZone;
+    if (spoofTimeZone && options.timeZone === undefined) options.timeZone = timeZone;
     try {
       return new NativeDTF(locales, options).format(new NativeDate(ms));
     } catch (e) {
       return Reflect.apply(NativeDate.prototype.toString, thisArg, []);
     }
   }
-  replaceMethod(proto, 'toLocaleString', function (this: any, ...args: any[]) {
-    return localeFormat(this, args, 'datetime');
-  });
-  replaceMethod(proto, 'toLocaleDateString', function (this: any, ...args: any[]) {
-    return localeFormat(this, args, 'date');
-  });
-  replaceMethod(proto, 'toLocaleTimeString', function (this: any, ...args: any[]) {
-    return localeFormat(this, args, 'time');
-  });
-
-  const nativeParse = NativeDate.parse;
-  replaceMethod(NativeDate, 'parse', function (value: any) {
-    const text = String(value);
-    const local = parseLocalString(text);
-    return local === null ? Reflect.apply(nativeParse, NativeDate, [text]) : local;
-  });
-
-  function buildDate(args: any[]): any {
-    if (args.length === 0) return new NativeDate();
-    if (args.length === 1) {
-      const value = args[0];
-      if (typeof value === 'string') {
-        const parsed = parseLocalString(value);
-        return new NativeDate(parsed === null ? value : parsed);
-      }
-      return new NativeDate(value);
-    }
-    const values = args.map((value) => Number(value));
-    while (values.length < 7) values.push(0);
-    if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
-    return new NativeDate(localToUtcMs({
-      year: values[0], month: values[1] + 1, day: values[2],
-      hour: values[3], minute: values[4], second: values[5], ms: values[6]
-    }));
+  if (spoofTimeZone || spoofLanguage) {
+    replaceMethod(proto, 'toLocaleString', function (this: any, ...args: any[]) {
+      return localeFormat(this, args, 'datetime');
+    });
+    replaceMethod(proto, 'toLocaleDateString', function (this: any, ...args: any[]) {
+      return localeFormat(this, args, 'date');
+    });
+    replaceMethod(proto, 'toLocaleTimeString', function (this: any, ...args: any[]) {
+      return localeFormat(this, args, 'time');
+    });
   }
 
-  const DateProxy = new Proxy(NativeDate, {
-    construct(target, args, newTarget) {
-      const value = buildDate(args);
-      if (newTarget && newTarget !== DateProxy && newTarget !== target) {
-        return Reflect.construct(target, [value.getTime()], newTarget);
-      }
-      return value;
-    },
-    apply() {
-      return fullDateString(NativeDate.now());
+  if (spoofTimeZone || spoofLanguage) {
+    function patchDTFArgs(args: any[]): any[] {
+      const locales = args[0];
+      let options = args[1];
+      if (options === undefined || options === null || typeof options !== 'object') options = {};
+      else options = { ...options };
+      if (spoofTimeZone && options.timeZone === undefined) options.timeZone = timeZone;
+      return [
+        (spoofLanguage && (locales === undefined || locales === null)) ? defaultLocale : locales,
+        options
+      ];
     }
-  });
-  try {
-    Object.defineProperty(NativeDate.prototype, 'constructor', {
-      configurable: true, writable: true, value: DateProxy
-    });
-  } catch (e) {}
-  try {
-    Object.defineProperty(G, 'Date', {
-      configurable: true, writable: true, value: DateProxy
-    });
-  } catch (e) {}
 
-  function patchDTFArgs(args: any[]): any[] {
-    const locales = args[0];
-    let options = args[1];
-    if (options === undefined || options === null || typeof options !== 'object') options = {};
-    else options = { ...options };
-    if (options.timeZone === undefined) options.timeZone = timeZone;
-    return [
-      (locales === undefined || locales === null) ? defaultLocale : locales,
-      options
-    ];
-  }
-
-  const DTFProxy = new Proxy(NativeDTF, {
-    construct(target, args, newTarget) {
-      return Reflect.construct(target, patchDTFArgs(args), newTarget === DTFProxy ? target : newTarget);
-    },
-    apply(target, thisArg, args) {
-      return Reflect.apply(target, thisArg, patchDTFArgs(args));
-    }
-  });
-  try {
-    Object.defineProperty(NativeIntl, 'DateTimeFormat', {
-      configurable: true, writable: true, value: DTFProxy
-    });
-    Object.defineProperty(NativeDTF.prototype, 'constructor', {
-      configurable: true, writable: true, value: DTFProxy
-    });
-  } catch (e) {}
-
-  const localeConstructors = [
-    'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat',
-    'ListFormat', 'DisplayNames', 'Segmenter'
-  ];
-  for (const name of localeConstructors) {
-    const Native = NativeIntl[name];
-    if (typeof Native !== 'function') continue;
-    let Wrapped: any;
-    const argsWithLocale = (args: any[]) => {
-      const copy = [...args];
-      if (copy[0] === undefined || copy[0] === null) copy[0] = defaultLocale;
-      return copy;
-    };
-    Wrapped = new Proxy(Native, {
+    const DTFProxy = new Proxy(NativeDTF, {
       construct(target, args, newTarget) {
-        return Reflect.construct(target, argsWithLocale(args),
-          newTarget === Wrapped ? target : newTarget);
+        return Reflect.construct(target, patchDTFArgs(args), newTarget === DTFProxy ? target : newTarget);
       },
       apply(target, thisArg, args) {
-        return Reflect.apply(target, thisArg, argsWithLocale(args));
+        return Reflect.apply(target, thisArg, patchDTFArgs(args));
       }
     });
     try {
-      Object.defineProperty(NativeIntl, name, {
-        configurable: true, writable: true, value: Wrapped
+      Object.defineProperty(NativeIntl, 'DateTimeFormat', {
+        configurable: true, writable: true, value: DTFProxy
       });
-      Object.defineProperty(Native.prototype, 'constructor', {
-        configurable: true, writable: true, value: Wrapped
+      Object.defineProperty(NativeDTF.prototype, 'constructor', {
+        configurable: true, writable: true, value: DTFProxy
       });
     } catch (e) {}
   }
 
-  function patchProtoMethod(owner: any, name: string): void {
-    if (!owner || typeof owner[name] !== 'function') return;
-    const native = owner[name];
-    replaceMethod(owner, name, function (this: any, ...args: any[]) {
-      if (args[0] === undefined || args[0] === null) args[0] = defaultLocale;
-      return Reflect.apply(native, this, args);
-    });
-  }
-  patchProtoMethod(G.Number && G.Number.prototype, 'toLocaleString');
-  patchProtoMethod(G.BigInt && G.BigInt.prototype, 'toLocaleString');
-  patchProtoMethod(G.String && G.String.prototype, 'localeCompare');
+  if (spoofLanguage) {
+    const localeConstructors = [
+      'NumberFormat', 'Collator', 'PluralRules', 'RelativeTimeFormat',
+      'ListFormat', 'DisplayNames', 'Segmenter'
+    ];
+    for (const name of localeConstructors) {
+      const Native = NativeIntl[name];
+      if (typeof Native !== 'function') continue;
+      let Wrapped: any;
+      const argsWithLocale = (args: any[]) => {
+        const copy = [...args];
+        if (copy[0] === undefined || copy[0] === null) copy[0] = defaultLocale;
+        return copy;
+      };
+      Wrapped = new Proxy(Native, {
+        construct(target, args, newTarget) {
+          return Reflect.construct(target, argsWithLocale(args),
+            newTarget === Wrapped ? target : newTarget);
+        },
+        apply(target, thisArg, args) {
+          return Reflect.apply(target, thisArg, argsWithLocale(args));
+        }
+      });
+      try {
+        Object.defineProperty(NativeIntl, name, {
+          configurable: true, writable: true, value: Wrapped
+        });
+        Object.defineProperty(Native.prototype, 'constructor', {
+          configurable: true, writable: true, value: Wrapped
+        });
+      } catch (e) {}
+    }
 
-  const NavigatorCtor = G.Navigator || G.WorkerNavigator;
-  const navProto = NavigatorCtor && NavigatorCtor.prototype;
-  if (navProto) {
-    const frozenLanguages = Object.freeze(languages.slice());
-    replaceGetter(navProto, 'language', () => languages[0]);
-    replaceGetter(navProto, 'languages', () => frozenLanguages);
+    function patchProtoMethod(owner: any, name: string): void {
+      if (!owner || typeof owner[name] !== 'function') return;
+      const native = owner[name];
+      replaceMethod(owner, name, function (this: any, ...args: any[]) {
+        if (args[0] === undefined || args[0] === null) args[0] = defaultLocale;
+        return Reflect.apply(native, this, args);
+      });
+    }
+    patchProtoMethod(G.Number && G.Number.prototype, 'toLocaleString');
+    patchProtoMethod(G.BigInt && G.BigInt.prototype, 'toLocaleString');
+    patchProtoMethod(G.String && G.String.prototype, 'localeCompare');
+
+    const NavigatorCtor = G.Navigator || G.WorkerNavigator;
+    const navProto = NavigatorCtor && NavigatorCtor.prototype;
+    if (navProto) {
+      const frozenLanguages = Object.freeze(languages.slice());
+      replaceGetter(navProto, 'language', () => languages[0]);
+      replaceGetter(navProto, 'languages', () => frozenLanguages);
+    }
   }
 }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.7.3
+// @version      0.7.4
 // @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
@@ -2437,11 +2437,15 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   var installedRealms5 = /* @__PURE__ */ new WeakSet();
   function installLocaleProtection(realm, profile) {
     if (!realm || installedRealms5.has(realm)) return;
-    if (!profile || !profile.timeZone || !Array.isArray(profile.languages) || !profile.languages.length) {
-      return;
-    }
+    if (!profile || typeof profile !== "object") return;
+    const timeZone = typeof profile.timeZone === "string" && profile.timeZone ? profile.timeZone : "";
+    const languages = Array.isArray(profile.languages) ? profile.languages.filter((value) => typeof value === "string" && value.length > 0) : [];
+    if (!timeZone && languages.length === 0) return;
+    const next = {};
+    if (timeZone) next.timeZone = timeZone;
+    if (languages.length > 0) next.languages = languages;
     try {
-      applyLocale(realm, profile);
+      applyLocale(realm, next);
       installedRealms5.add(realm);
     } catch (e) {
     }
@@ -2467,27 +2471,39 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     if (typeof NativeDate !== "function" || !NativeIntl) return;
     const NativeDTF = NativeIntl.DateTimeFormat;
     if (typeof NativeDTF !== "function") return;
-    const timeZone = profile.timeZone;
-    const languages = profile.languages.slice();
-    const defaultLocale = languages[0] || "en-US";
-    let timeValidator = false;
-    try {
-      new NativeDTF("en-US", { timeZone }).format(0);
-      timeValidator = true;
-    } catch (e) {
+    const source = profile && typeof profile === "object" ? profile : {};
+    const requestedTimeZone = typeof source.timeZone === "string" ? source.timeZone : "";
+    let timeZone = "";
+    if (requestedTimeZone) {
+      try {
+        new NativeDTF("en-US", { timeZone: requestedTimeZone }).format(0);
+        timeZone = requestedTimeZone;
+      } catch (e) {
+      }
     }
-    if (!timeValidator) return;
-    const partsFormatter = new NativeDTF("en-US", {
-      timeZone,
-      hourCycle: "h23",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit"
-    });
-    const nameFormatter = new NativeDTF("en-US", { timeZone, timeZoneName: "long" });
+    const languages = Array.isArray(source.languages) ? source.languages.filter((value) => typeof value === "string" && value.length > 0) : [];
+    const spoofTimeZone = !!timeZone;
+    const spoofLanguage = languages.length > 0;
+    if (!spoofTimeZone && !spoofLanguage) return;
+    const defaultLocale = languages[0] || "en-US";
+    let partsFormatter = null;
+    let nameFormatter = null;
+    if (spoofTimeZone) {
+      partsFormatter = new NativeDTF("en-US", {
+        timeZone,
+        hourCycle: "h23",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      });
+      nameFormatter = new NativeDTF(spoofLanguage ? defaultLocale : void 0, {
+        timeZone,
+        timeZoneName: "long"
+      });
+    }
     let cachedMs = NaN;
     let cachedParts = null;
     function partsOf(ms) {
@@ -2652,113 +2668,172 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       } catch (e) {
       }
     }
-    const getters = {
-      getFullYear: (p) => p.year,
-      getMonth: (p) => p.month - 1,
-      getDate: (p) => p.day,
-      getDay: (p) => weekday(p),
-      getHours: (p) => p.hour,
-      getMinutes: (p) => p.minute,
-      getSeconds: (p) => p.second,
-      getMilliseconds: (p) => p.ms
-    };
-    for (const [name, reader] of Object.entries(getters)) {
-      replaceMethod2(proto, name, function() {
+    if (spoofTimeZone) {
+      let buildDate = function(args) {
+        if (args.length === 0) return new NativeDate();
+        if (args.length === 1) {
+          const value = args[0];
+          if (typeof value === "string") {
+            const parsed = parseLocalString(value);
+            return new NativeDate(parsed === null ? value : parsed);
+          }
+          return new NativeDate(value);
+        }
+        const values = args.map((value) => Number(value));
+        while (values.length < 7) values.push(0);
+        if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
+        return new NativeDate(localToUtcMs({
+          year: values[0],
+          month: values[1] + 1,
+          day: values[2],
+          hour: values[3],
+          minute: values[4],
+          second: values[5],
+          ms: values[6]
+        }));
+      };
+      const getters = {
+        getFullYear: (p) => p.year,
+        getMonth: (p) => p.month - 1,
+        getDate: (p) => p.day,
+        getDay: (p) => weekday(p),
+        getHours: (p) => p.hour,
+        getMinutes: (p) => p.minute,
+        getSeconds: (p) => p.second,
+        getMilliseconds: (p) => p.ms
+      };
+      for (const [name, reader] of Object.entries(getters)) {
+        replaceMethod2(proto, name, function() {
+          const ms = timeOf(this);
+          const p = partsOf(ms);
+          return p ? reader(p, ms) : NaN;
+        });
+      }
+      replaceMethod2(proto, "getYear", function() {
         const ms = timeOf(this);
         const p = partsOf(ms);
-        return p ? reader(p, ms) : NaN;
+        return p ? p.year - 1900 : NaN;
       });
+      replaceMethod2(proto, "getTimezoneOffset", function() {
+        const ms = timeOf(this);
+        if (!Number.isFinite(ms)) return NaN;
+        return -Math.round(offsetMs(ms) / 6e4);
+      });
+      replaceMethod2(proto, "setFullYear", function(year, month, day) {
+        const p = currentParts(timeOf(this));
+        p.year = toNumber(year);
+        if (month !== void 0) p.month = toNumber(month) + 1;
+        if (day !== void 0) p.day = toNumber(day);
+        if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) {
+          Reflect.apply(nativeSetTime, this, [NaN]);
+          return NaN;
+        }
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setYear", function(year) {
+        let value = Number(year);
+        if (Number.isFinite(value)) {
+          if (0 <= value && value <= 99) value += 1900;
+          else if (1900 <= value && value <= 1999) value -= 1900;
+        }
+        return proto.setFullYear.call(this, value);
+      });
+      replaceMethod2(proto, "setMonth", function(month, day) {
+        const p = currentParts(timeOf(this));
+        p.month = toNumber(month) + 1;
+        if (day !== void 0) p.day = toNumber(day);
+        if (!Number.isFinite(p.month) || !Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setDate", function(day) {
+        const p = currentParts(timeOf(this));
+        p.day = toNumber(day);
+        if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setHours", function(hour, minute, second, ms) {
+        const p = currentParts(timeOf(this));
+        p.hour = toNumber(hour);
+        if (minute !== void 0) p.minute = toNumber(minute);
+        if (second !== void 0) p.second = toNumber(second);
+        if (ms !== void 0) p.ms = toNumber(ms);
+        if (![p.hour, p.minute, p.second, p.ms].every(Number.isFinite)) {
+          return Reflect.apply(nativeSetTime, this, [NaN]);
+        }
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setMinutes", function(minute, second, ms) {
+        const p = currentParts(timeOf(this));
+        p.minute = toNumber(minute);
+        if (second !== void 0) p.second = toNumber(second);
+        if (ms !== void 0) p.ms = toNumber(ms);
+        if (![p.minute, p.second, p.ms].every(Number.isFinite)) {
+          return Reflect.apply(nativeSetTime, this, [NaN]);
+        }
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setSeconds", function(second, ms) {
+        const p = currentParts(timeOf(this));
+        p.second = toNumber(second);
+        if (ms !== void 0) p.ms = toNumber(ms);
+        if (![p.second, p.ms].every(Number.isFinite)) return Reflect.apply(nativeSetTime, this, [NaN]);
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "setMilliseconds", function(ms) {
+        const p = currentParts(timeOf(this));
+        p.ms = toNumber(ms);
+        if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
+        return setLocal(this, p);
+      });
+      replaceMethod2(proto, "toString", function() {
+        return fullDateString(timeOf(this));
+      });
+      replaceMethod2(proto, "toDateString", function() {
+        return dateString(timeOf(this));
+      });
+      replaceMethod2(proto, "toTimeString", function() {
+        return timeString(timeOf(this));
+      });
+      const nativeParse = NativeDate.parse;
+      replaceMethod2(NativeDate, "parse", function(value) {
+        const text = String(value);
+        const local = parseLocalString(text);
+        return local === null ? Reflect.apply(nativeParse, NativeDate, [text]) : local;
+      });
+      const DateProxy = new Proxy(NativeDate, {
+        construct(target, args, newTarget) {
+          const value = buildDate(args);
+          if (newTarget && newTarget !== DateProxy && newTarget !== target) {
+            return Reflect.construct(target, [value.getTime()], newTarget);
+          }
+          return value;
+        },
+        apply() {
+          return fullDateString(NativeDate.now());
+        }
+      });
+      try {
+        Object.defineProperty(NativeDate.prototype, "constructor", {
+          configurable: true,
+          writable: true,
+          value: DateProxy
+        });
+      } catch (e) {
+      }
+      try {
+        Object.defineProperty(G, "Date", {
+          configurable: true,
+          writable: true,
+          value: DateProxy
+        });
+      } catch (e) {
+      }
     }
-    replaceMethod2(proto, "getYear", function() {
-      const ms = timeOf(this);
-      const p = partsOf(ms);
-      return p ? p.year - 1900 : NaN;
-    });
-    replaceMethod2(proto, "getTimezoneOffset", function() {
-      const ms = timeOf(this);
-      if (!Number.isFinite(ms)) return NaN;
-      return -Math.round(offsetMs(ms) / 6e4);
-    });
-    replaceMethod2(proto, "setFullYear", function(year, month, day) {
-      const p = currentParts(timeOf(this));
-      p.year = toNumber(year);
-      if (month !== void 0) p.month = toNumber(month) + 1;
-      if (day !== void 0) p.day = toNumber(day);
-      if (!Number.isFinite(p.year) || !Number.isFinite(p.month) || !Number.isFinite(p.day)) {
-        Reflect.apply(nativeSetTime, this, [NaN]);
-        return NaN;
-      }
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setYear", function(year) {
-      let value = Number(year);
-      if (Number.isFinite(value)) {
-        if (0 <= value && value <= 99) value += 1900;
-        else if (1900 <= value && value <= 1999) value -= 1900;
-      }
-      return proto.setFullYear.call(this, value);
-    });
-    replaceMethod2(proto, "setMonth", function(month, day) {
-      const p = currentParts(timeOf(this));
-      p.month = toNumber(month) + 1;
-      if (day !== void 0) p.day = toNumber(day);
-      if (!Number.isFinite(p.month) || !Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setDate", function(day) {
-      const p = currentParts(timeOf(this));
-      p.day = toNumber(day);
-      if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setHours", function(hour, minute, second, ms) {
-      const p = currentParts(timeOf(this));
-      p.hour = toNumber(hour);
-      if (minute !== void 0) p.minute = toNumber(minute);
-      if (second !== void 0) p.second = toNumber(second);
-      if (ms !== void 0) p.ms = toNumber(ms);
-      if (![p.hour, p.minute, p.second, p.ms].every(Number.isFinite)) {
-        return Reflect.apply(nativeSetTime, this, [NaN]);
-      }
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setMinutes", function(minute, second, ms) {
-      const p = currentParts(timeOf(this));
-      p.minute = toNumber(minute);
-      if (second !== void 0) p.second = toNumber(second);
-      if (ms !== void 0) p.ms = toNumber(ms);
-      if (![p.minute, p.second, p.ms].every(Number.isFinite)) {
-        return Reflect.apply(nativeSetTime, this, [NaN]);
-      }
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setSeconds", function(second, ms) {
-      const p = currentParts(timeOf(this));
-      p.second = toNumber(second);
-      if (ms !== void 0) p.ms = toNumber(ms);
-      if (![p.second, p.ms].every(Number.isFinite)) return Reflect.apply(nativeSetTime, this, [NaN]);
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "setMilliseconds", function(ms) {
-      const p = currentParts(timeOf(this));
-      p.ms = toNumber(ms);
-      if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
-      return setLocal(this, p);
-    });
-    replaceMethod2(proto, "toString", function() {
-      return fullDateString(timeOf(this));
-    });
-    replaceMethod2(proto, "toDateString", function() {
-      return dateString(timeOf(this));
-    });
-    replaceMethod2(proto, "toTimeString", function() {
-      return timeString(timeOf(this));
-    });
     function localeFormat(thisArg, args, kind) {
       const ms = timeOf(thisArg);
       if (!Number.isFinite(ms)) return "Invalid Date";
       let locales = args[0];
-      if (locales === void 0 || locales === null) locales = defaultLocale;
+      if (spoofLanguage && (locales === void 0 || locales === null)) locales = defaultLocale;
       let options2 = args[1];
       if (options2 === void 0 || options2 === null || typeof options2 !== "object") {
         options2 = kind === "date" ? { year: "numeric", month: "numeric", day: "numeric" } : kind === "time" ? { hour: "numeric", minute: "numeric", second: "numeric" } : {
@@ -2772,172 +2847,121 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       } else {
         options2 = { ...options2 };
       }
-      if (options2.timeZone === void 0) options2.timeZone = timeZone;
+      if (spoofTimeZone && options2.timeZone === void 0) options2.timeZone = timeZone;
       try {
         return new NativeDTF(locales, options2).format(new NativeDate(ms));
       } catch (e) {
         return Reflect.apply(NativeDate.prototype.toString, thisArg, []);
       }
     }
-    replaceMethod2(proto, "toLocaleString", function(...args) {
-      return localeFormat(this, args, "datetime");
-    });
-    replaceMethod2(proto, "toLocaleDateString", function(...args) {
-      return localeFormat(this, args, "date");
-    });
-    replaceMethod2(proto, "toLocaleTimeString", function(...args) {
-      return localeFormat(this, args, "time");
-    });
-    const nativeParse = NativeDate.parse;
-    replaceMethod2(NativeDate, "parse", function(value) {
-      const text = String(value);
-      const local = parseLocalString(text);
-      return local === null ? Reflect.apply(nativeParse, NativeDate, [text]) : local;
-    });
-    function buildDate(args) {
-      if (args.length === 0) return new NativeDate();
-      if (args.length === 1) {
-        const value = args[0];
-        if (typeof value === "string") {
-          const parsed = parseLocalString(value);
-          return new NativeDate(parsed === null ? value : parsed);
-        }
-        return new NativeDate(value);
-      }
-      const values = args.map((value) => Number(value));
-      while (values.length < 7) values.push(0);
-      if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
-      return new NativeDate(localToUtcMs({
-        year: values[0],
-        month: values[1] + 1,
-        day: values[2],
-        hour: values[3],
-        minute: values[4],
-        second: values[5],
-        ms: values[6]
-      }));
-    }
-    const DateProxy = new Proxy(NativeDate, {
-      construct(target, args, newTarget) {
-        const value = buildDate(args);
-        if (newTarget && newTarget !== DateProxy && newTarget !== target) {
-          return Reflect.construct(target, [value.getTime()], newTarget);
-        }
-        return value;
-      },
-      apply() {
-        return fullDateString(NativeDate.now());
-      }
-    });
-    try {
-      Object.defineProperty(NativeDate.prototype, "constructor", {
-        configurable: true,
-        writable: true,
-        value: DateProxy
+    if (spoofTimeZone || spoofLanguage) {
+      replaceMethod2(proto, "toLocaleString", function(...args) {
+        return localeFormat(this, args, "datetime");
       });
-    } catch (e) {
-    }
-    try {
-      Object.defineProperty(G, "Date", {
-        configurable: true,
-        writable: true,
-        value: DateProxy
+      replaceMethod2(proto, "toLocaleDateString", function(...args) {
+        return localeFormat(this, args, "date");
       });
-    } catch (e) {
-    }
-    function patchDTFArgs(args) {
-      const locales = args[0];
-      let options2 = args[1];
-      if (options2 === void 0 || options2 === null || typeof options2 !== "object") options2 = {};
-      else options2 = { ...options2 };
-      if (options2.timeZone === void 0) options2.timeZone = timeZone;
-      return [
-        locales === void 0 || locales === null ? defaultLocale : locales,
-        options2
-      ];
-    }
-    const DTFProxy = new Proxy(NativeDTF, {
-      construct(target, args, newTarget) {
-        return Reflect.construct(target, patchDTFArgs(args), newTarget === DTFProxy ? target : newTarget);
-      },
-      apply(target, thisArg, args) {
-        return Reflect.apply(target, thisArg, patchDTFArgs(args));
-      }
-    });
-    try {
-      Object.defineProperty(NativeIntl, "DateTimeFormat", {
-        configurable: true,
-        writable: true,
-        value: DTFProxy
+      replaceMethod2(proto, "toLocaleTimeString", function(...args) {
+        return localeFormat(this, args, "time");
       });
-      Object.defineProperty(NativeDTF.prototype, "constructor", {
-        configurable: true,
-        writable: true,
-        value: DTFProxy
-      });
-    } catch (e) {
     }
-    const localeConstructors = [
-      "NumberFormat",
-      "Collator",
-      "PluralRules",
-      "RelativeTimeFormat",
-      "ListFormat",
-      "DisplayNames",
-      "Segmenter"
-    ];
-    for (const name of localeConstructors) {
-      const Native = NativeIntl[name];
-      if (typeof Native !== "function") continue;
-      let Wrapped;
-      const argsWithLocale = (args) => {
-        const copy = [...args];
-        if (copy[0] === void 0 || copy[0] === null) copy[0] = defaultLocale;
-        return copy;
+    if (spoofTimeZone || spoofLanguage) {
+      let patchDTFArgs = function(args) {
+        const locales = args[0];
+        let options2 = args[1];
+        if (options2 === void 0 || options2 === null || typeof options2 !== "object") options2 = {};
+        else options2 = { ...options2 };
+        if (spoofTimeZone && options2.timeZone === void 0) options2.timeZone = timeZone;
+        return [
+          spoofLanguage && (locales === void 0 || locales === null) ? defaultLocale : locales,
+          options2
+        ];
       };
-      Wrapped = new Proxy(Native, {
+      const DTFProxy = new Proxy(NativeDTF, {
         construct(target, args, newTarget) {
-          return Reflect.construct(
-            target,
-            argsWithLocale(args),
-            newTarget === Wrapped ? target : newTarget
-          );
+          return Reflect.construct(target, patchDTFArgs(args), newTarget === DTFProxy ? target : newTarget);
         },
         apply(target, thisArg, args) {
-          return Reflect.apply(target, thisArg, argsWithLocale(args));
+          return Reflect.apply(target, thisArg, patchDTFArgs(args));
         }
       });
       try {
-        Object.defineProperty(NativeIntl, name, {
+        Object.defineProperty(NativeIntl, "DateTimeFormat", {
           configurable: true,
           writable: true,
-          value: Wrapped
+          value: DTFProxy
         });
-        Object.defineProperty(Native.prototype, "constructor", {
+        Object.defineProperty(NativeDTF.prototype, "constructor", {
           configurable: true,
           writable: true,
-          value: Wrapped
+          value: DTFProxy
         });
       } catch (e) {
       }
     }
-    function patchProtoMethod(owner, name) {
-      if (!owner || typeof owner[name] !== "function") return;
-      const native = owner[name];
-      replaceMethod2(owner, name, function(...args) {
-        if (args[0] === void 0 || args[0] === null) args[0] = defaultLocale;
-        return Reflect.apply(native, this, args);
-      });
-    }
-    patchProtoMethod(G.Number && G.Number.prototype, "toLocaleString");
-    patchProtoMethod(G.BigInt && G.BigInt.prototype, "toLocaleString");
-    patchProtoMethod(G.String && G.String.prototype, "localeCompare");
-    const NavigatorCtor = G.Navigator || G.WorkerNavigator;
-    const navProto = NavigatorCtor && NavigatorCtor.prototype;
-    if (navProto) {
-      const frozenLanguages = Object.freeze(languages.slice());
-      replaceGetter(navProto, "language", () => languages[0]);
-      replaceGetter(navProto, "languages", () => frozenLanguages);
+    if (spoofLanguage) {
+      let patchProtoMethod = function(owner, name) {
+        if (!owner || typeof owner[name] !== "function") return;
+        const native = owner[name];
+        replaceMethod2(owner, name, function(...args) {
+          if (args[0] === void 0 || args[0] === null) args[0] = defaultLocale;
+          return Reflect.apply(native, this, args);
+        });
+      };
+      const localeConstructors = [
+        "NumberFormat",
+        "Collator",
+        "PluralRules",
+        "RelativeTimeFormat",
+        "ListFormat",
+        "DisplayNames",
+        "Segmenter"
+      ];
+      for (const name of localeConstructors) {
+        const Native = NativeIntl[name];
+        if (typeof Native !== "function") continue;
+        let Wrapped;
+        const argsWithLocale = (args) => {
+          const copy = [...args];
+          if (copy[0] === void 0 || copy[0] === null) copy[0] = defaultLocale;
+          return copy;
+        };
+        Wrapped = new Proxy(Native, {
+          construct(target, args, newTarget) {
+            return Reflect.construct(
+              target,
+              argsWithLocale(args),
+              newTarget === Wrapped ? target : newTarget
+            );
+          },
+          apply(target, thisArg, args) {
+            return Reflect.apply(target, thisArg, argsWithLocale(args));
+          }
+        });
+        try {
+          Object.defineProperty(NativeIntl, name, {
+            configurable: true,
+            writable: true,
+            value: Wrapped
+          });
+          Object.defineProperty(Native.prototype, "constructor", {
+            configurable: true,
+            writable: true,
+            value: Wrapped
+          });
+        } catch (e) {
+        }
+      }
+      patchProtoMethod(G.Number && G.Number.prototype, "toLocaleString");
+      patchProtoMethod(G.BigInt && G.BigInt.prototype, "toLocaleString");
+      patchProtoMethod(G.String && G.String.prototype, "localeCompare");
+      const NavigatorCtor = G.Navigator || G.WorkerNavigator;
+      const navProto = NavigatorCtor && NavigatorCtor.prototype;
+      if (navProto) {
+        const frozenLanguages = Object.freeze(languages.slice());
+        replaceGetter(navProto, "language", () => languages[0]);
+        replaceGetter(navProto, "languages", () => frozenLanguages);
+      }
     }
   }
 
@@ -4209,7 +4233,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     const uaPreset = features.uaPreset;
     const platform = presetPlatform(uaPreset) || detectPlatform(G);
     const keys = deriveSiteKeys(sessionKey, siteId);
-    const profile = features.ipSpoof && storedProfile ? storedProfile : null;
+    const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
     let isSubframe = false;
     try {
       isSubframe = G.top !== G;
@@ -4259,13 +4283,18 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         } catch (e) {
         }
       }
-      const localeProfile = profile ? { timeZone: profile.timeZone, languages: profile.languages } : null;
-      if (profile) {
+      const localeProfile = profile ? {
+        ...features.ipSpoof ? { timeZone: profile.timeZone } : {},
+        ...features.languageSpoof ? { languages: profile.languages } : {}
+      } : null;
+      if (localeProfile) {
         try {
-          installLocaleProtection(realm, {
-            timeZone: profile.timeZone,
-            languages: profile.languages
-          });
+          installLocaleProtection(realm, localeProfile);
+        } catch (e) {
+        }
+      }
+      if (features.ipSpoof && profile) {
+        try {
           installGeolocationProtection(realm, {
             latitude: profile.latitude,
             longitude: profile.longitude,
@@ -4546,6 +4575,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     webrtc: true,
     diag: false,
     ipSpoof: true,
+    languageSpoof: true,
     uaPreset: "native",
     blockThirdPartyCookies: false
   };
@@ -4554,6 +4584,19 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function readSettings() {
     const result = { ...defaults };
     for (const key of options) {
+      if (key === "languageSpoof") {
+        const value2 = GM_getValue("languageSpoof", void 0);
+        if (typeof value2 === "boolean") {
+          result.languageSpoof = value2;
+        } else {
+          result.languageSpoof = result.ipSpoof;
+          try {
+            GM_setValue("languageSpoof", result.languageSpoof);
+          } catch (e) {
+          }
+        }
+        continue;
+      }
       const value = GM_getValue(key, defaults[key]);
       if (key === "uaPreset") result.uaPreset = normalizeUAPreset(value);
       else if (typeof value === "boolean") result[key] = value;
@@ -4571,7 +4614,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     webgl: ["\u663E\u5361\u6307\u7EB9", "\u8BA9 WebGL \u4E0E WebGPU \u663E\u793A\u540C\u4E00\u663E\u5361\u578B\u53F7\uFF0C\u4FDD\u7559\u5B9E\u9645\u6027\u80FD\u4E0E\u753B\u9762\u3002"],
     audio: ["\u97F3\u9891\u6307\u7EB9", "\u4E3A\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u6B63\u5E38\u64AD\u653E\u4FDD\u6301\u539F\u6837\u3002"],
     fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309 Windows\u3001macOS\u3001Linux \u7684\u9ED8\u8BA4\u5B57\u4F53\u5217\u8868\u8FD4\u56DE\u7ED3\u679C\u3002"],
-    ipSpoof: ["\u65F6\u533A\u3001\u8BED\u8A00\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u3001\u8BED\u8A00\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
+    ipSpoof: ["\u65F6\u533A\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
+    languageSpoof: ["\u8BED\u8A00\u4F2A\u88C5", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u9875\u9762\u8BED\u8A00\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u53EA\u5C4F\u853D\u7B2C\u4E09\u65B9\u5D4C\u5165\u5185\u5BB9\u7684\u9875\u9762 Cookie \u8BFB\u5199\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4FDD\u6301\u539F\u6837\u3002"],
     webrtc: ["WebRTC \u9632\u62A4", "\u963B\u6B62\u7F51\u9875\u5EFA\u7ACB WebRTC \u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u7F51\u9875\u901A\u8BDD\u3002"],
     diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"]
@@ -4773,7 +4817,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
           uaPreview.textContent = built ? "\u5237\u65B0\u540E\uFF1A" + built.userAgent : "\u5F53\u524D\u6D4F\u89C8\u5668\u7248\u672C\u4E0D\u652F\u6301\u6B64\u9884\u8BBE\u3002";
         }
         const state3 = readProfileState();
-        if (!saved.ipSpoof) {
+        if (!saved.ipSpoof && !saved.languageSpoof) {
           profileStatus.textContent = "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
           profileDetail.textContent = "";
         } else {
@@ -4903,7 +4947,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     if (rtc) ensureFrameListener();
   }
   function needsRuntime(settings) {
-    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
+    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
   }
   if (active) enableRTC(active);
   if (active?.enabled && needsRuntime(active)) {
@@ -4917,7 +4961,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       warning = "\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
     }
   }
-  if (page.top === page && active?.enabled && active.ipSpoof) {
+  if (page.top === page && active?.enabled && (active.ipSpoof || active.languageSpoof)) {
     refreshProfileIfStale(true);
   }
   if (active) {

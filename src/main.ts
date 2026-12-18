@@ -41,7 +41,7 @@ function enableRTC(settings: Settings) {
 
 function needsRuntime(settings: Settings) {
   return settings.canvas || settings.audio || settings.webgl ||
-    settings.fonts || settings.ipSpoof ||
+    settings.fonts || settings.ipSpoof || settings.languageSpoof ||
     settings.blockThirdPartyCookies || settings.uaPreset !== 'native';
 }
 
@@ -58,7 +58,7 @@ if (active?.enabled && needsRuntime(active)) {
   }
 }
 
-if (page.top === page && active?.enabled && active.ipSpoof) {
+if (page.top === page && active?.enabled && (active.ipSpoof || active.languageSpoof)) {
   refreshProfileIfStale(true);
 }
 
