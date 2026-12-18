@@ -17,6 +17,67 @@ function check(name, ok, detail) {
 }
 function warn(message) { console.warn('WARN  ' + message); }
 
+
+function probeNativeSurface(target) {
+  return target.evaluate(() => {
+    const nativeCode = /\{\s*\[native code\]\s*\}\s*$/;
+    const isNative = (fn) => typeof fn === 'function' &&
+      nativeCode.test(Function.prototype.toString.call(fn));
+    const navProto = Navigator.prototype;
+    const getterNames = ['userAgent', 'appVersion', 'platform', 'vendor',
+      'language', 'languages', 'userAgentData'];
+    const getters = getterNames.map((prop) => {
+      const desc = Object.getOwnPropertyDescriptor(navProto, prop);
+      if (!desc || typeof desc.get !== 'function') return { prop, missing: true };
+      let fake = 'no-throw';
+      try { desc.get.call(Object.create(navProto)); } catch (e) { fake = e.name; }
+      return {
+        prop, native: isNative(desc.get),
+        ownPrototype: Object.prototype.hasOwnProperty.call(desc.get, 'prototype'),
+        fake
+      };
+    });
+    const methods = [
+      ['Date.getTimezoneOffset', Date.prototype.getTimezoneOffset],
+      ['Date.toString', Date.prototype.toString],
+      ['Permissions.query', Permissions.prototype.query]
+    ].map(([name, fn]) => ({
+      name, native: isNative(fn),
+      ownPrototype: Object.prototype.hasOwnProperty.call(fn, 'prototype')
+    }));
+    const iframe = document.createElement('iframe');
+    iframe.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+    document.body.appendChild(iframe);
+    const child = iframe.contentWindow;
+    const read = (win) => ({
+      userAgent: win.navigator.userAgent,
+      platform: win.navigator.platform,
+      languages: Array.from(win.navigator.languages),
+      hardwareConcurrency: win.navigator.hardwareConcurrency,
+      deviceMemory: win.navigator.deviceMemory,
+      screen: win.screen.width + 'x' + win.screen.height,
+      timeZone: win.Intl.DateTimeFormat().resolvedOptions().timeZone,
+      offset: new win.Date().getTimezoneOffset()
+    });
+    const main = read(window);
+    const frame = child ? read(child) : null;
+    if (iframe.parentNode) iframe.remove();
+    return {
+      getters, methods, main, frame,
+      ownNavigator: Object.getOwnPropertyNames(navigator),
+      ownScreen: Object.getOwnPropertyNames(screen)
+    };
+  });
+}
+
+function nativeSurfaceOk(native) {
+  return native.getters.every((item) => !item.missing && item.native &&
+      !item.ownPrototype && item.fake === 'TypeError') &&
+    native.methods.every((item) => item.native && !item.ownPrototype) &&
+    native.ownNavigator.length === 0 && native.ownScreen.length === 0 &&
+    JSON.stringify(native.main) === JSON.stringify(native.frame);
+}
+
 function probeBlobWorker(target, workerOptions) {
   return target.evaluate((options) => new Promise((resolve) => {
     const code = `const value = {
@@ -277,6 +338,9 @@ try {
   check('UA preset updates JS identity',
     macState.ua.includes('Macintosh; Intel Mac OS X 10_15_7') &&
     macState.platform === 'MacIntel', JSON.stringify(macState));
+  const nativeSurface = await probeNativeSurface(page);
+  check('spoofed APIs keep native appearance and hidden iframe consistency',
+    nativeSurfaceOk(nativeSurface), JSON.stringify(nativeSurface));
   const macWorker = await probeBlobWorker(page);
   check('Blob worker follows the selected UA and IP profile',
     workerMatches(macWorker, macState), JSON.stringify(macWorker));

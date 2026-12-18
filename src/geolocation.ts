@@ -1,4 +1,5 @@
 import { hmacSha256, readUint32BE } from './crypto';
+import { defineNativeMethod } from './native';
 
 export interface GeoProfile {
   latitude: number;
@@ -116,36 +117,29 @@ function install(G: any, profile: GeoProfile): void {
     }
   }
 
-  try {
-    Object.defineProperty(Proto, 'getCurrentPosition', {
-      configurable: true, writable: true, enumerable: true, value: getCurrentPosition
-    });
-    Object.defineProperty(Proto, 'watchPosition', {
-      configurable: true, writable: true, enumerable: true, value: watchPosition
-    });
-    Object.defineProperty(Proto, 'clearWatch', {
-      configurable: true, writable: true, enumerable: true, value: clearWatch
-    });
-  } catch (e) {}
+  defineNativeMethod(Proto, 'getCurrentPosition', (_target, _thisArg, args) => {
+    getCurrentPosition(args[0], args[1], args[2]);
+  });
+  defineNativeMethod(Proto, 'watchPosition', (_target, _thisArg, args) => {
+    return watchPosition(args[0], args[1], args[2]);
+  });
+  defineNativeMethod(Proto, 'clearWatch', (_target, _thisArg, args) => {
+    clearWatch(args[0]);
+  });
 
   const Permissions = G.Permissions && G.Permissions.prototype;
-  const nativeQuery = Permissions && Permissions.query;
-  if (typeof nativeQuery === 'function') {
-    try {
-      Object.defineProperty(Permissions, 'query', {
-        configurable: true, writable: true, enumerable: true,
-        value: function (this: any, descriptor: any) {
-          const result = Reflect.apply(nativeQuery, this, [descriptor]);
-          if (!descriptor || descriptor.name !== 'geolocation') return result;
-          return Promise.resolve(result).then((status: any) => new Proxy(status, {
-            get(target, prop) {
-              if (prop === 'state') return 'granted';
-              const value = Reflect.get(target, prop, target);
-              return typeof value === 'function' ? value.bind(target) : value;
-            }
-          }));
+  if (Permissions && typeof Permissions.query === 'function') {
+    defineNativeMethod(Permissions, 'query', (target, thisArg, args) => {
+      const descriptor = args[0];
+      const result = Reflect.apply(target, thisArg, [descriptor]);
+      if (!descriptor || descriptor.name !== 'geolocation') return result;
+      return Promise.resolve(result).then((status: any) => new Proxy(status, {
+        get(targetStatus, prop) {
+          if (prop === 'state') return 'granted';
+          const value = Reflect.get(targetStatus, prop, targetStatus);
+          return typeof value === 'function' ? value.bind(targetStatus) : value;
         }
-      });
-    } catch (e) {}
+      }));
+    });
   }
 }

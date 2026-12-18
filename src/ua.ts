@@ -1,3 +1,4 @@
+import { defineNativeGetter } from './native';
 import type { Platform } from './types';
 
 export type UAPresetId = 'native' | 'win' | 'mac' | 'linux';
@@ -77,18 +78,6 @@ export function buildUAPreset(id: unknown, nativeUA: unknown): BuiltUA | null {
   };
 }
 
-function defineGetter(owner: any, prop: string, getter: () => any): void {
-  if (!owner) return;
-  try {
-    const desc = Object.getOwnPropertyDescriptor(owner, prop);
-    if (desc && desc.configurable === false) return;
-    Object.defineProperty(owner, prop, {
-      configurable: true,
-      enumerable: desc ? desc.enumerable : true,
-      get: getter
-    });
-  } catch (e) {}
-}
 
 function normalizeBrands(raw: any, built: BuiltUA): { brand: string; version: string }[] {
   const list: { brand: string; version: string }[] = [];
@@ -130,6 +119,7 @@ function syntheticUAData(built: BuiltUA): any {
         }));
       }
       if (list.includes('wow64')) values.wow64 = false;
+      if (list.includes('formFactors')) values.formFactors = ['Desktop'];
       return Promise.resolve(values);
     },
     toJSON() {
@@ -175,6 +165,7 @@ function wrapUAData(orig: any, built: BuiltUA): any {
             if (list.includes('bitness') || 'bitness' in out) out.bitness = '64';
             if (list.includes('model') || 'model' in out) out.model = '';
             if (list.includes('wow64') || 'wow64' in out) out.wow64 = false;
+            if (list.includes('formFactors') || 'formFactors' in out) out.formFactors = ['Desktop'];
             return out;
           });
         };
@@ -204,10 +195,18 @@ export function applyWorkerUA(G: any, built: BuiltUA): void {
       try {
         const desc = Object.getOwnPropertyDescriptor(proto, prop);
         if (desc && desc.configurable === false) return;
+        const original = desc && typeof desc.get === 'function' ? desc.get : null;
+        if (!original) return;
+        const wrapped = new Proxy(original, {
+          apply(target: any, thisArg: any, args: any[]) {
+            Reflect.apply(target, thisArg, args);
+            return getter();
+          }
+        });
         Object.defineProperty(proto, prop, {
           configurable: true,
           enumerable: desc ? desc.enumerable : true,
-          get: getter
+          get: wrapped
         });
       } catch (e) {}
     };
@@ -224,23 +223,17 @@ export function installUA(G: any, presetId: unknown): BuiltUA | null {
     const built = buildUAPreset(presetId, nav.userAgent);
     if (!built) return null;
     const proto = G.Navigator && G.Navigator.prototype;
-    defineGetter(proto, 'userAgent', () => built.userAgent);
-    defineGetter(proto, 'appVersion', () => built.appVersion);
-    defineGetter(proto, 'platform', () => built.platform);
-    defineGetter(proto, 'vendor', () => 'Google Inc.');
+    defineNativeGetter(proto, 'userAgent', () => built.userAgent);
+    defineNativeGetter(proto, 'appVersion', () => built.appVersion);
+    defineNativeGetter(proto, 'platform', () => built.platform);
+    defineNativeGetter(proto, 'vendor', () => 'Google Inc.');
 
-    let nativeGetter: (() => any) | null = null;
-    try {
-      const desc = proto && Object.getOwnPropertyDescriptor(proto, 'userAgentData');
-      if (desc && typeof desc.get === 'function') nativeGetter = desc.get;
-    } catch (e) {}
     const cache = new WeakMap<object, any>();
-    defineGetter(proto, 'userAgentData', function () {
-      let orig: any = null;
-      try {
-        if (nativeGetter) orig = nativeGetter.call(this);
-        else if (nav.userAgentData) orig = nav.userAgentData;
-      } catch (e) {}
+    defineNativeGetter(proto, 'userAgentData', (nativeValue) => {
+      let orig: any = nativeValue;
+      if (!orig || typeof orig !== 'object') {
+        try { orig = nav.userAgentData; } catch (e) {}
+      }
       if (!orig || typeof orig !== 'object') return syntheticUAData(built);
       let wrapped = cache.get(orig);
       if (!wrapped) {

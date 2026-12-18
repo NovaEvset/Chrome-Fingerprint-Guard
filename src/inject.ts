@@ -11,6 +11,7 @@ import { installThirdPartyCookieGuard } from './third-party-cookies';
 import { installUA, presetPlatform, type BuiltUA } from './ua';
 import { installWebGLProtection } from './webgl';
 import { installWebGPUProtection } from './webgpu';
+import { defineNativeGetter } from './native';
 import { installWorkerIdentityProtection } from './worker';
 import type { StoredProfile } from './ip-profile';
 import type { Settings } from './settings';
@@ -116,19 +117,12 @@ export function watchFrames(G: Window & typeof globalThis, onFrame: (realm: Wind
   function patchFrameAccess(proto: any, prop: string, windowOf: (value: any) => any): void {
     if (!proto) return;
     try {
-      const desc = Object.getOwnPropertyDescriptor(proto, prop);
-      if (!desc || typeof desc.get !== 'function') return;
-      Object.defineProperty(proto, prop, {
-        configurable: true,
-        enumerable: desc.enumerable,
-        get() {
-          const value = desc.get.call(this);
-          try {
-            const win = windowOf(value);
-            if (win) onFrame(win);
-          } catch (e) {}
-          return value;
-        }
+      defineNativeGetter(proto, prop, (value) => {
+        try {
+          const win = windowOf(value);
+          if (win) onFrame(win);
+        } catch (e) {}
+        return value;
       });
     } catch (e) {}
   }

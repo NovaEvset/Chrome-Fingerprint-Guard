@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.7.2
+// @version      0.7.3
 // @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
 // @match        http://*/*
 // @match        https://*/*
@@ -1708,6 +1708,58 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/native.ts
+  function wrapNativeGetter(originalGetter, getter) {
+    return new Proxy(originalGetter, {
+      apply(target, thisArg, args) {
+        const nativeValue = Reflect.apply(target, thisArg, args);
+        return getter.call(thisArg, nativeValue);
+      }
+    });
+  }
+  function wrapNativeMethod(originalMethod, impl) {
+    return new Proxy(originalMethod, {
+      apply(target, thisArg, args) {
+        return impl(target, thisArg, args);
+      }
+    });
+  }
+  function defineNativeGetter(owner, prop, getter) {
+    if (!owner) return false;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, prop);
+      if (desc && desc.configurable === false) return false;
+      const originalGetter = desc && desc.get;
+      if (typeof originalGetter !== "function") return false;
+      Object.defineProperty(owner, prop, {
+        configurable: true,
+        enumerable: desc ? desc.enumerable : true,
+        get: wrapNativeGetter(originalGetter, getter)
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function defineNativeMethod(owner, prop, impl) {
+    if (!owner) return false;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, prop);
+      if (desc && desc.configurable === false) return false;
+      const originalMethod = desc && desc.value;
+      if (typeof originalMethod !== "function") return false;
+      Object.defineProperty(owner, prop, {
+        configurable: true,
+        writable: desc ? desc.writable !== false : true,
+        enumerable: desc ? desc.enumerable : false,
+        value: wrapNativeMethod(originalMethod, impl)
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   // src/geolocation.ts
   var installedRealms4 = /* @__PURE__ */ new WeakSet();
   function installGeolocationProtection(realm, profile) {
@@ -1849,49 +1901,29 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         watches.delete(id);
       }
     }
-    try {
-      Object.defineProperty(Proto, "getCurrentPosition", {
-        configurable: true,
-        writable: true,
-        enumerable: true,
-        value: getCurrentPosition
-      });
-      Object.defineProperty(Proto, "watchPosition", {
-        configurable: true,
-        writable: true,
-        enumerable: true,
-        value: watchPosition
-      });
-      Object.defineProperty(Proto, "clearWatch", {
-        configurable: true,
-        writable: true,
-        enumerable: true,
-        value: clearWatch
-      });
-    } catch (e) {
-    }
+    defineNativeMethod(Proto, "getCurrentPosition", (_target, _thisArg, args) => {
+      getCurrentPosition(args[0], args[1], args[2]);
+    });
+    defineNativeMethod(Proto, "watchPosition", (_target, _thisArg, args) => {
+      return watchPosition(args[0], args[1], args[2]);
+    });
+    defineNativeMethod(Proto, "clearWatch", (_target, _thisArg, args) => {
+      clearWatch(args[0]);
+    });
     const Permissions = G.Permissions && G.Permissions.prototype;
-    const nativeQuery = Permissions && Permissions.query;
-    if (typeof nativeQuery === "function") {
-      try {
-        Object.defineProperty(Permissions, "query", {
-          configurable: true,
-          writable: true,
-          enumerable: true,
-          value: function(descriptor) {
-            const result = Reflect.apply(nativeQuery, this, [descriptor]);
-            if (!descriptor || descriptor.name !== "geolocation") return result;
-            return Promise.resolve(result).then((status) => new Proxy(status, {
-              get(target, prop) {
-                if (prop === "state") return "granted";
-                const value = Reflect.get(target, prop, target);
-                return typeof value === "function" ? value.bind(target) : value;
-              }
-            }));
+    if (Permissions && typeof Permissions.query === "function") {
+      defineNativeMethod(Permissions, "query", (target, thisArg, args) => {
+        const descriptor = args[0];
+        const result = Reflect.apply(target, thisArg, [descriptor]);
+        if (!descriptor || descriptor.name !== "geolocation") return result;
+        return Promise.resolve(result).then((status) => new Proxy(status, {
+          get(targetStatus, prop) {
+            if (prop === "state") return "granted";
+            const value = Reflect.get(targetStatus, prop, targetStatus);
+            return typeof value === "function" ? value.bind(targetStatus) : value;
           }
-        });
-      } catch (e) {
-      }
+        }));
+      });
     }
   }
 
@@ -2584,11 +2616,38 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       try {
         const desc = Object.getOwnPropertyDescriptor(owner, name);
         if (desc && desc.configurable === false) return;
+        const original = desc && typeof desc.value === "function" ? desc.value : null;
+        if (!original) return;
+        const wrapped = new Proxy(original, {
+          apply(_target, thisArg, args) {
+            return Reflect.apply(fn, thisArg, args);
+          }
+        });
         Object.defineProperty(owner, name, {
           configurable: true,
-          writable: true,
+          writable: desc ? desc.writable !== false : true,
           enumerable: desc ? desc.enumerable : false,
-          value: fn
+          value: wrapped
+        });
+      } catch (e) {
+      }
+    }
+    function replaceGetter(owner, name, fn) {
+      try {
+        const desc = Object.getOwnPropertyDescriptor(owner, name);
+        if (desc && desc.configurable === false) return;
+        const original = desc && typeof desc.get === "function" ? desc.get : null;
+        if (!original) return;
+        const wrapped = new Proxy(original, {
+          apply(target, thisArg, args) {
+            Reflect.apply(target, thisArg, args);
+            return Reflect.apply(fn, thisArg, args);
+          }
+        });
+        Object.defineProperty(owner, name, {
+          configurable: true,
+          enumerable: desc ? desc.enumerable : true,
+          get: wrapped
         });
       } catch (e) {
       }
@@ -2811,6 +2870,11 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         writable: true,
         value: DTFProxy
       });
+      Object.defineProperty(NativeDTF.prototype, "constructor", {
+        configurable: true,
+        writable: true,
+        value: DTFProxy
+      });
     } catch (e) {
     }
     const localeConstructors = [
@@ -2849,6 +2913,11 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
           writable: true,
           value: Wrapped
         });
+        Object.defineProperty(Native.prototype, "constructor", {
+          configurable: true,
+          writable: true,
+          value: Wrapped
+        });
       } catch (e) {
       }
     }
@@ -2867,32 +2936,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     const navProto = NavigatorCtor && NavigatorCtor.prototype;
     if (navProto) {
       const frozenLanguages = Object.freeze(languages.slice());
-      try {
-        const languageDesc = Object.getOwnPropertyDescriptor(navProto, "language");
-        if (!languageDesc || languageDesc.configurable !== false) {
-          Object.defineProperty(navProto, "language", {
-            configurable: true,
-            enumerable: languageDesc ? languageDesc.enumerable : true,
-            get() {
-              return languages[0];
-            }
-          });
-        }
-      } catch (e) {
-      }
-      try {
-        const languagesDesc = Object.getOwnPropertyDescriptor(navProto, "languages");
-        if (!languagesDesc || languagesDesc.configurable !== false) {
-          Object.defineProperty(navProto, "languages", {
-            configurable: true,
-            enumerable: languagesDesc ? languagesDesc.enumerable : true,
-            get() {
-              return frozenLanguages;
-            }
-          });
-        }
-      } catch (e) {
-      }
+      replaceGetter(navProto, "language", () => languages[0]);
+      replaceGetter(navProto, "languages", () => frozenLanguages);
     }
   }
 
@@ -3498,15 +3543,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     if (Doc && Doc.prototype) {
       try {
         const desc = Object.getOwnPropertyDescriptor(Doc.prototype, "cookie");
-        if (!desc || desc.configurable !== false) {
+        if (desc && desc.configurable !== false && typeof desc.get === "function" && typeof desc.set === "function") {
           Object.defineProperty(Doc.prototype, "cookie", {
             configurable: true,
-            enumerable: desc ? desc.enumerable : true,
-            get() {
-              return "";
-            },
-            set(_value) {
-            }
+            enumerable: desc.enumerable,
+            get: wrapNativeGetter(desc.get, () => ""),
+            set: wrapNativeMethod(desc.set, () => void 0)
           });
         }
       } catch (e) {
@@ -3518,32 +3560,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       const resolvedNull = () => PromiseCtor ? PromiseCtor.resolve(null) : Promise.resolve(null);
       const resolvedEmpty = () => PromiseCtor ? PromiseCtor.resolve([]) : Promise.resolve([]);
       const resolvedVoid = () => PromiseCtor ? PromiseCtor.resolve() : Promise.resolve();
-      const replace = (name, fn) => {
-        try {
-          if (typeof Store.prototype[name] !== "function") return;
-          const desc = Object.getOwnPropertyDescriptor(Store.prototype, name);
-          if (desc && desc.configurable === false) return;
-          Object.defineProperty(Store.prototype, name, {
-            configurable: true,
-            writable: true,
-            enumerable: desc ? desc.enumerable : false,
-            value: fn
-          });
-        } catch (e) {
-        }
-      };
-      replace("get", function() {
-        return resolvedNull();
-      });
-      replace("getAll", function() {
-        return resolvedEmpty();
-      });
-      replace("set", function() {
-        return resolvedVoid();
-      });
-      replace("delete", function() {
-        return resolvedVoid();
-      });
+      defineNativeMethod(Store.prototype, "get", () => resolvedNull());
+      defineNativeMethod(Store.prototype, "getAll", () => resolvedEmpty());
+      defineNativeMethod(Store.prototype, "set", () => resolvedVoid());
+      defineNativeMethod(Store.prototype, "delete", () => resolvedVoid());
     }
   }
 
@@ -3615,19 +3635,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       major
     };
   }
-  function defineGetter(owner, prop, getter) {
-    if (!owner) return;
-    try {
-      const desc = Object.getOwnPropertyDescriptor(owner, prop);
-      if (desc && desc.configurable === false) return;
-      Object.defineProperty(owner, prop, {
-        configurable: true,
-        enumerable: desc ? desc.enumerable : true,
-        get: getter
-      });
-    } catch (e) {
-    }
-  }
   function normalizeBrands(raw, built) {
     const list = [];
     if (Array.isArray(raw)) {
@@ -3668,6 +3675,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
           }));
         }
         if (list.includes("wow64")) values.wow64 = false;
+        if (list.includes("formFactors")) values.formFactors = ["Desktop"];
         return Promise.resolve(values);
       },
       toJSON() {
@@ -3710,6 +3718,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
               if (list.includes("bitness") || "bitness" in out) out.bitness = "64";
               if (list.includes("model") || "model" in out) out.model = "";
               if (list.includes("wow64") || "wow64" in out) out.wow64 = false;
+              if (list.includes("formFactors") || "formFactors" in out) out.formFactors = ["Desktop"];
               return out;
             });
           };
@@ -3736,10 +3745,18 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         try {
           const desc = Object.getOwnPropertyDescriptor(proto, prop);
           if (desc && desc.configurable === false) return;
+          const original = desc && typeof desc.get === "function" ? desc.get : null;
+          if (!original) return;
+          const wrapped = new Proxy(original, {
+            apply(target, thisArg, args) {
+              Reflect.apply(target, thisArg, args);
+              return getter();
+            }
+          });
           Object.defineProperty(proto, prop, {
             configurable: true,
             enumerable: desc ? desc.enumerable : true,
-            get: getter
+            get: wrapped
           });
         } catch (e) {
         }
@@ -3757,23 +3774,18 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       const built = buildUAPreset(presetId, nav.userAgent);
       if (!built) return null;
       const proto = G.Navigator && G.Navigator.prototype;
-      defineGetter(proto, "userAgent", () => built.userAgent);
-      defineGetter(proto, "appVersion", () => built.appVersion);
-      defineGetter(proto, "platform", () => built.platform);
-      defineGetter(proto, "vendor", () => "Google Inc.");
-      let nativeGetter = null;
-      try {
-        const desc = proto && Object.getOwnPropertyDescriptor(proto, "userAgentData");
-        if (desc && typeof desc.get === "function") nativeGetter = desc.get;
-      } catch (e) {
-      }
+      defineNativeGetter(proto, "userAgent", () => built.userAgent);
+      defineNativeGetter(proto, "appVersion", () => built.appVersion);
+      defineNativeGetter(proto, "platform", () => built.platform);
+      defineNativeGetter(proto, "vendor", () => "Google Inc.");
       const cache = /* @__PURE__ */ new WeakMap();
-      defineGetter(proto, "userAgentData", function() {
-        let orig = null;
-        try {
-          if (nativeGetter) orig = nativeGetter.call(this);
-          else if (nav.userAgentData) orig = nav.userAgentData;
-        } catch (e) {
+      defineNativeGetter(proto, "userAgentData", (nativeValue) => {
+        let orig = nativeValue;
+        if (!orig || typeof orig !== "object") {
+          try {
+            orig = nav.userAgentData;
+          } catch (e) {
+          }
         }
         if (!orig || typeof orig !== "object") return syntheticUAData(built);
         let wrapped = cache.get(orig);
@@ -4309,20 +4321,13 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     function patchFrameAccess(proto, prop, windowOf) {
       if (!proto) return;
       try {
-        const desc = Object.getOwnPropertyDescriptor(proto, prop);
-        if (!desc || typeof desc.get !== "function") return;
-        Object.defineProperty(proto, prop, {
-          configurable: true,
-          enumerable: desc.enumerable,
-          get() {
-            const value = desc.get.call(this);
-            try {
-              const win = windowOf(value);
-              if (win) onFrame(win);
-            } catch (e) {
-            }
-            return value;
+        defineNativeGetter(proto, prop, (value) => {
+          try {
+            const win = windowOf(value);
+            if (win) onFrame(win);
+          } catch (e) {
           }
+          return value;
         });
       } catch (e) {
       }

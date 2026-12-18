@@ -195,11 +195,38 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     try {
       const desc = Object.getOwnPropertyDescriptor(owner, name);
       if (desc && desc.configurable === false) return;
+      const original = desc && typeof desc.value === 'function' ? desc.value : null;
+      if (!original) return;
+      const wrapped = new Proxy(original, {
+        apply(_target: any, thisArg: any, args: any[]) {
+          return Reflect.apply(fn, thisArg, args);
+        }
+      });
       Object.defineProperty(owner, name, {
         configurable: true,
-        writable: true,
+        writable: desc ? desc.writable !== false : true,
         enumerable: desc ? desc.enumerable : false,
-        value: fn
+        value: wrapped
+      });
+    } catch (e) {}
+  }
+
+  function replaceGetter(owner: any, name: string, fn: Function): void {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, name);
+      if (desc && desc.configurable === false) return;
+      const original = desc && typeof desc.get === 'function' ? desc.get : null;
+      if (!original) return;
+      const wrapped = new Proxy(original, {
+        apply(target: any, thisArg: any, args: any[]) {
+          Reflect.apply(target, thisArg, args);
+          return Reflect.apply(fn, thisArg, args);
+        }
+      });
+      Object.defineProperty(owner, name, {
+        configurable: true,
+        enumerable: desc ? desc.enumerable : true,
+        get: wrapped
       });
     } catch (e) {}
   }
@@ -415,6 +442,9 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     Object.defineProperty(NativeIntl, 'DateTimeFormat', {
       configurable: true, writable: true, value: DTFProxy
     });
+    Object.defineProperty(NativeDTF.prototype, 'constructor', {
+      configurable: true, writable: true, value: DTFProxy
+    });
   } catch (e) {}
 
   const localeConstructors = [
@@ -443,6 +473,9 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       Object.defineProperty(NativeIntl, name, {
         configurable: true, writable: true, value: Wrapped
       });
+      Object.defineProperty(Native.prototype, 'constructor', {
+        configurable: true, writable: true, value: Wrapped
+      });
     } catch (e) {}
   }
 
@@ -462,25 +495,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
   const navProto = NavigatorCtor && NavigatorCtor.prototype;
   if (navProto) {
     const frozenLanguages = Object.freeze(languages.slice());
-    try {
-      const languageDesc = Object.getOwnPropertyDescriptor(navProto, 'language');
-      if (!languageDesc || languageDesc.configurable !== false) {
-        Object.defineProperty(navProto, 'language', {
-          configurable: true,
-          enumerable: languageDesc ? languageDesc.enumerable : true,
-          get() { return languages[0]; }
-        });
-      }
-    } catch (e) {}
-    try {
-      const languagesDesc = Object.getOwnPropertyDescriptor(navProto, 'languages');
-      if (!languagesDesc || languagesDesc.configurable !== false) {
-        Object.defineProperty(navProto, 'languages', {
-          configurable: true,
-          enumerable: languagesDesc ? languagesDesc.enumerable : true,
-          get() { return frozenLanguages; }
-        });
-      }
-    } catch (e) {}
+    replaceGetter(navProto, 'language', () => languages[0]);
+    replaceGetter(navProto, 'languages', () => frozenLanguages);
   }
 }

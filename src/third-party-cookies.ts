@@ -5,6 +5,8 @@
 // document.cookie/CookieStore from a cross-site frame. Network cookies remain
 // governed by the host browser in the userscript case.
 
+import { defineNativeMethod, wrapNativeGetter, wrapNativeMethod } from './native';
+
 const installedRealms = new WeakSet<object>();
 
 export function installThirdPartyCookieGuard(realm: any, thirdParty: boolean): void {
@@ -20,12 +22,13 @@ function install(G: any): void {
   if (Doc && Doc.prototype) {
     try {
       const desc = Object.getOwnPropertyDescriptor(Doc.prototype, 'cookie');
-      if (!desc || desc.configurable !== false) {
+      if (desc && desc.configurable !== false &&
+          typeof desc.get === 'function' && typeof desc.set === 'function') {
         Object.defineProperty(Doc.prototype, 'cookie', {
           configurable: true,
-          enumerable: desc ? desc.enumerable : true,
-          get() { return ''; },
-          set(_value: any) { /* 第三方帧禁止写入 */ }
+          enumerable: desc.enumerable,
+          get: wrapNativeGetter(desc.get, () => ''),
+          set: wrapNativeMethod(desc.set, () => undefined)
         });
       }
     } catch (e) {}
@@ -37,22 +40,9 @@ function install(G: any): void {
     const resolvedNull = () => PromiseCtor ? PromiseCtor.resolve(null) : Promise.resolve(null);
     const resolvedEmpty = () => PromiseCtor ? PromiseCtor.resolve([]) : Promise.resolve([]);
     const resolvedVoid = () => PromiseCtor ? PromiseCtor.resolve() : Promise.resolve();
-    const replace = (name: string, fn: Function) => {
-      try {
-        if (typeof Store.prototype[name] !== 'function') return;
-        const desc = Object.getOwnPropertyDescriptor(Store.prototype, name);
-        if (desc && desc.configurable === false) return;
-        Object.defineProperty(Store.prototype, name, {
-          configurable: true,
-          writable: true,
-          enumerable: desc ? desc.enumerable : false,
-          value: fn
-        });
-      } catch (e) {}
-    };
-    replace('get', function () { return resolvedNull(); });
-    replace('getAll', function () { return resolvedEmpty(); });
-    replace('set', function () { return resolvedVoid(); });
-    replace('delete', function () { return resolvedVoid(); });
+    defineNativeMethod(Store.prototype, 'get', () => resolvedNull());
+    defineNativeMethod(Store.prototype, 'getAll', () => resolvedEmpty());
+    defineNativeMethod(Store.prototype, 'set', () => resolvedVoid());
+    defineNativeMethod(Store.prototype, 'delete', () => resolvedVoid());
   }
 }

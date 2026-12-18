@@ -1,6 +1,6 @@
 # FP Guard · Tampermonkey
 
-基于 FP Guard 0.7.2 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
+基于 FP Guard 0.7.3 Chrome 扩展的独立用户脚本。安装文件为 [fp-guard.user.js](fp-guard.user.js)，已内置站点后缀库和防护模块，可直接安装。
 
 ## 安装
 
@@ -33,7 +33,7 @@
 
 **站点**：按顶级站点的可注册域名（eTLD+1，含私有后缀）派生各模块密钥。同站子域共享上下文。Chrome 中的跨域 iframe 优先读取 `location.ancestorOrigins`，可访问的同源子帧合并诊断计数。
 
-**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、网络 URL Worker、Service Worker 和 Worklet 无法保证覆盖；Blob 专用/共享 Worker 由预置代码覆盖。硬件并发数、deviceMemory 与真实渲染保持原生；时区、语言、UA 与脚本可见 Cookie 仅在启用对应开关时覆盖。IP 查询在后台完成后写入存储，当前页面刷新后使用新配置。指纹防护不能保证匿名。
+**注入**：匹配 HTTP、HTTPS 和授权的本地文件，请求在 `document-start` 运行。页面 API 覆盖使用原生函数作为 Proxy 目标，保留 `[native code]` 外观与伪造接收者的原生 `TypeError`。油猴版本、注入模式、站点权限和页面策略会影响实际执行时间。早于用户脚本的页面代码、特殊来源子帧、浏览器内部页、网络 URL Worker、Service Worker 和 Worklet 无法保证覆盖；Blob 专用/共享 Worker 由预置代码覆盖。硬件并发数、deviceMemory 与真实渲染保持原生；时区、语言、UA 与脚本可见 Cookie 仅在启用对应开关时覆盖。IP 查询在后台完成后写入存储，当前页面刷新后使用新配置。指纹防护不能保证匿名。
 
 ## 构建与验证
 
@@ -57,7 +57,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区、语言、定位、浏览器标识、Blob Worker 与 Trusted Types Worker 身份一致性、WebGPU / WebGL、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
+`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区、语言、定位、浏览器标识、接口原生外观与隐藏 iframe 一致性、Blob Worker 与 Trusted Types Worker 身份一致性、WebGPU / WebGL、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
 
 真实油猴验收：安装后在普通网页打开设置，开启诊断并刷新，执行下列浏览器控制台代码，再次打开设置检查 `toDataURL` 的调用数及保护计数。关闭防护并刷新后，新文档应恢复原生行为。
 
