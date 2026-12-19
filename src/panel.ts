@@ -12,7 +12,7 @@ const labels: Record<BooleanOption, [string, string]> = {
   audio: ['音频指纹', '为音频读取结果加入轻微差异，正常播放保持原样。'],
   fonts: ['字体列表', '按 Windows、macOS、Linux 的默认字体列表返回结果。'],
   ipSpoof: ['时区与定位', '根据出口 IP 匹配时区和定位；查询失败时继续使用最近一次结果。'],
-  languageSpoof: ['语言伪装', '根据出口 IP 匹配页面语言；查询失败时继续使用最近一次结果。'],
+  languageSpoof: ['语言伪装', '根据出口 IP 匹配页面语言与语音合成音色；查询失败时继续使用最近一次结果。'],
   blockThirdPartyCookies: ['阻止第三方 Cookie', '只屏蔽第三方嵌入内容的页面 Cookie 读写，网络请求中的 Cookie 保持原样。'],
   webrtc: ['WebRTC 防护', '阻止网页建立 WebRTC 连接，可能影响网页通话。'],
   diag: ['诊断统计', '记录画布相关接口的调用次数和保护状态，不保存绘制内容或图像。']

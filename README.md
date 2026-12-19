@@ -21,7 +21,7 @@
 | 字体 | 统一 `measureText`、`document.fonts.check()`、本地字体枚举结果。实际文字绘制及 DOM 宽度测量保持原样。 |
 | 出口 IP 环境 | 顶层页面通过 `GM_xmlhttpRequest` 查询 `https://ipwho.is/`，省略凭据与 Referer，超时 8 秒；结果写入油猴存储，6 小时有效。页面加载时在配置缺失、已过期或上次失败时刷新，失败重试有 10 分钟冷却；查询失败保留上一份有效配置并标记已过期。查询结果在下次页面加载生效。 |
 | 时区 / 定位 | 按出口 IP 设置 `Date`、`Intl` 默认时区，覆盖 `Geolocation` 回调与权限状态为 `granted`，坐标取时区代表点并按会话小幅偏移。只修改页面 JS 可见值。 |
-| 语言 | 按出口 IP 设置 `navigator.language` / `languages` 与未指定 locale 的 `Intl` 默认值。只修改页面 JS 可见值，HTTP `Accept-Language` 请求头保持浏览器原生。 |
+| 语言 | 按出口 IP 设置 `navigator.language` / `languages` 与未指定 locale 的 `Intl` 默认值，并按目标语言与 UA 平台生成语音合成音色列表。只修改页面 JS 可见值，HTTP `Accept-Language` 请求头保持浏览器原生。语音合成实际朗读依赖系统已安装音色。 |
 | 浏览器标识 | 提供“跟随当前浏览器”、Chrome / Windows、Chrome / macOS、Chrome / Linux。按当前 Chromium 主版本生成 UA，覆盖 Navigator 与 `userAgentData`，并驱动字体与 GPU 平台。只修改页面 JS 可见值，网络请求头保持浏览器原生。 |
 | Worker 环境 | 页面创建的 Blob 专用/共享 Worker 在首条脚本前应用与页面相同的时区、语言、`Date` / `Intl` 与 UA/平台设置；Trusted Types 页面通过包装策略的 `createScriptURL` 生成包装后的 Blob URL。网络 URL Worker、Service Worker、Worklet 与 Worker 内嵌套 Worker 保持原生。 |
 | 第三方 Cookie | 仅在第三方帧屏蔽 `document.cookie` 与 `CookieStore` 的脚本读写；服务端 `Set-Cookie`、HttpOnly Cookie 与网络请求 Cookie 仍由浏览器处理。 |
@@ -58,7 +58,7 @@ npx playwright install chromium
 npm test
 ```
 
-`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区与定位/语言伪装的独立开关、浏览器标识、接口原生外观与隐藏 iframe 一致性、Blob Worker 与 Trusted Types Worker 身份一致性、WebGPU / WebGL、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
+`npm test` 执行类型检查、打包与三组浏览器回归。`tests/smoke.mjs` 比较原生页面与受保护页面，`tests/userscript.mjs` 验证设置交互、跨标签通知、密钥轮换和 WebRTC，`tests/features.mjs` 使用本地 IP 响应与自签 HTTPS 站点验证时区与定位/语言伪装的独立开关、浏览器标识、接口原生外观与隐藏 iframe 一致性、语音合成音色随语言与平台切换、Blob Worker 与 Trusted Types Worker 身份一致性、WebGPU / WebGL、第三方 Cookie 脚本隔离与设置面板。测试用 `addInitScript` 加载实际安装文件并模拟 GM 接口；交互测试的存储替身仅用于本地测试，正式脚本使用油猴存储。测试中的 IP 查询由模拟响应替代外部网络。
 
 真实油猴验收：安装后在普通网页打开设置，开启诊断并刷新，执行下列浏览器控制台代码，再次打开设置检查 `toDataURL` 的调用数及保护计数。关闭防护并刷新后，新文档应恢复原生行为。
 

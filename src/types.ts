@@ -24,4 +24,5 @@ export interface SiteKeys {
   audio: Uint8Array;
   webgl: Uint8Array;
   fonts: Uint8Array;
+  speech: Uint8Array;
 }

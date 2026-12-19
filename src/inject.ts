@@ -5,6 +5,7 @@ import { installFontProtection } from './fonts';
 import { installGeolocationProtection } from './geolocation';
 import { prepareGpuProbe } from './gpu';
 import { installLocaleProtection } from './locale';
+import { installSpeechSynthesisProtection } from './speech';
 import { detectPlatform, deriveSiteKeys } from './session';
 import { getOwnSiteId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
@@ -63,6 +64,16 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     } : null;
     if (localeProfile) {
       try { installLocaleProtection(realm, localeProfile); } catch (e) {}
+    }
+    if (features.languageSpoof && profile) {
+      try {
+        installSpeechSynthesisProtection({
+          realm,
+          languages: profile.languages,
+          platform,
+          seed: keys.speech
+        });
+      } catch (e) {}
     }
     if (features.ipSpoof && profile) {
       try {

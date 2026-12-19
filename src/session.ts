@@ -30,7 +30,7 @@ export function loadSession() {
 }
 
 /**
- * Derive the site key and the four surface keys.
+ * Derive the site key and the five surface keys.
  *
  * siteKey = HKDF-SHA-256(sessionKey, salt = 'fpguard-site-v1', info = siteId)
  * surface = HMAC-SHA-256(siteKey, surfaceName)
@@ -42,7 +42,8 @@ export function deriveSiteKeys(sessionKey: Uint8Array, siteId: string): SiteKeys
     canvas: hmacSha256(siteKey, 'canvas'),
     audio: hmacSha256(siteKey, 'audio'),
     webgl: hmacSha256(siteKey, 'webgl'),
-    fonts: hmacSha256(siteKey, 'fonts')
+    fonts: hmacSha256(siteKey, 'fonts'),
+    speech: hmacSha256(siteKey, 'speech')
   };
 }
 

@@ -52,7 +52,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function install(options2) {
     const G = options2 && options2.realm || globalThis;
     const key = deriveKey(options2);
-    patchAudioBuffer(G.AudioBuffer, key, G);
+    patchAudioBuffer(G.AudioBuffer, key);
     patchAnalyser(G.AnalyserNode, key);
   }
   function fnv1a(h, v) {
@@ -124,18 +124,20 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     FLOAT_BITS[0] = bits;
     return FLOAT_VIEW[0];
   }
+  function perturbedFloat(v, i, key, channel, domain, base) {
+    if (!Number.isFinite(v)) return v;
+    const frac = hashAt(key, base + i, channel, domain) / 4294967296;
+    const next = v + (frac - 0.5) * 2e-6;
+    if (next !== v) return next;
+    const alt = stepFloat32(v, frac >= 0.5);
+    return Number.isFinite(alt) && alt !== v ? alt : v;
+  }
   function perturbFloat(data, i, key, channel, domain, base) {
     const v = data[i];
-    if (!Number.isFinite(v)) return false;
-    const frac = hashAt(key, base + i, channel, domain) / 4294967296;
-    data[i] = v + (frac - 0.5) * 2e-6;
-    if (data[i] !== v) return true;
-    const alt = stepFloat32(v, frac >= 0.5);
-    if (Number.isFinite(alt) && alt !== v) {
-      data[i] = alt;
-      return true;
-    }
-    return false;
+    const next = perturbedFloat(v, i, key, channel, domain, base);
+    if (next === v) return false;
+    data[i] = next;
+    return true;
   }
   function perturbByte(data, i, key, channel, domain, base) {
     const v = data[i];
@@ -177,7 +179,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       }
     }
   }
-  function patchAudioBuffer(Ctor, key, G) {
+  function patchAudioBuffer(Ctor, key) {
     try {
       const proto = Ctor && Ctor.prototype;
       if (!proto) return;
@@ -187,11 +189,72 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
           apply(t, th, a) {
             const source = Reflect.apply(t, th, a);
             try {
-              if (source && typeof source.length === "number") {
-                const copy = new G.Float32Array(source.length);
-                copy.set(source);
-                noiseFloat(copy, copy.length, toInt(a[0]), DOMAIN_BUFFER, key, 0);
-                return copy;
+              if (source && typeof source.length === "number" && source.length > 0) {
+                let buildLookup = function() {
+                  let sparseFinite = false;
+                  forEachSparse(length, key, (i) => {
+                    if (Number.isFinite(source[i])) sparseFinite = true;
+                  });
+                  if (sparseFinite) {
+                    if (length < 64) {
+                      const only = key.phase % length;
+                      return (i) => i === only;
+                    }
+                    return (i) => i >= key.phase && (i - key.phase) % 64 === 0;
+                  }
+                  let firstFinite = -1;
+                  for (let i = 0; i < length; i++) {
+                    if (Number.isFinite(source[i])) {
+                      firstFinite = i;
+                      break;
+                    }
+                  }
+                  return (i) => i === firstFinite;
+                }, refreshShadow = function() {
+                  shadow.set(source);
+                  noiseFloat(shadow, length, channel, DOMAIN_BUFFER, key, 0);
+                  isNoised = buildLookup();
+                };
+                const length = source.length;
+                const channel = toInt(a[0]);
+                const shadow = new Float32Array(length);
+                const indexed = /^(0|[1-9]\d*)$/;
+                const mutators = /* @__PURE__ */ new Set(["fill", "set", "copyWithin", "reverse", "sort"]);
+                let isNoised = (i) => false;
+                refreshShadow();
+                let proxy;
+                proxy = new Proxy(shadow, {
+                  get(target, prop) {
+                    if (typeof prop === "string") {
+                      if (indexed.test(prop)) {
+                        const i = Number(prop);
+                        if (i < length) return target[i];
+                      }
+                      if (mutators.has(prop)) {
+                        return (...args) => {
+                          const result = Reflect.apply(source[prop], source, args);
+                          refreshShadow();
+                          return result === source ? proxy : result;
+                        };
+                      }
+                    }
+                    const value = Reflect.get(target, prop, target);
+                    return typeof value === "function" && prop !== "constructor" ? value.bind(target) : value;
+                  },
+                  set(target, prop, value) {
+                    if (typeof prop === "string" && indexed.test(prop)) {
+                      const i = Number(prop);
+                      if (i < length) {
+                        const ok = Reflect.set(source, prop, value, source);
+                        const raw = source[i];
+                        target[i] = isNoised(i) ? perturbedFloat(raw, i, key, channel, DOMAIN_BUFFER, 0) : raw;
+                        return ok;
+                      }
+                    }
+                    return Reflect.set(target, prop, value, target);
+                  }
+                });
+                return proxy;
               }
             } catch (e) {
             }
@@ -2555,10 +2618,20 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         parts.ms
       );
       if (!Number.isFinite(guess)) return NaN;
-      let stamp = guess - offsetMs(guess);
-      const secondOffset = offsetMs(stamp);
-      if (secondOffset !== offsetMs(guess)) stamp = guess - secondOffset;
-      return stamp;
+      const offsets = [];
+      for (const probe of [guess - 864e5, guess, guess + 864e5]) {
+        const offset = offsetMs(probe);
+        if (!offsets.includes(offset)) offsets.push(offset);
+      }
+      const valid = [];
+      const fallback = [];
+      for (const offset of offsets) {
+        const stamp = guess - offset;
+        fallback.push(stamp);
+        if (offsetMs(stamp) === offset) valid.push(stamp);
+      }
+      if (valid.length > 0) return Math.min(...valid);
+      return Math.max(...fallback);
     }
     function parseLocalString(value) {
       const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
@@ -2680,6 +2753,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
           return new NativeDate(value);
         }
         const values = args.map((value) => Number(value));
+        if (values.length < 3) values[2] = 1;
         while (values.length < 7) values.push(0);
         if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
         return new NativeDate(localToUtcMs({
@@ -2739,6 +2813,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return proto.setFullYear.call(this, value);
       });
       replaceMethod2(proto, "setMonth", function(month, day) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.month = toNumber(month) + 1;
         if (day !== void 0) p.day = toNumber(day);
@@ -2746,12 +2821,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return setLocal(this, p);
       });
       replaceMethod2(proto, "setDate", function(day) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.day = toNumber(day);
         if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
         return setLocal(this, p);
       });
       replaceMethod2(proto, "setHours", function(hour, minute, second, ms) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.hour = toNumber(hour);
         if (minute !== void 0) p.minute = toNumber(minute);
@@ -2763,6 +2840,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return setLocal(this, p);
       });
       replaceMethod2(proto, "setMinutes", function(minute, second, ms) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.minute = toNumber(minute);
         if (second !== void 0) p.second = toNumber(second);
@@ -2773,6 +2851,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return setLocal(this, p);
       });
       replaceMethod2(proto, "setSeconds", function(second, ms) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.second = toNumber(second);
         if (ms !== void 0) p.ms = toNumber(ms);
@@ -2780,6 +2859,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         return setLocal(this, p);
       });
       replaceMethod2(proto, "setMilliseconds", function(ms) {
+        if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
         const p = currentParts(timeOf(this));
         p.ms = toNumber(ms);
         if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
@@ -2829,40 +2909,40 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       } catch (e) {
       }
     }
-    function localeFormat(thisArg, args, kind) {
-      const ms = timeOf(thisArg);
-      if (!Number.isFinite(ms)) return "Invalid Date";
-      let locales = args[0];
-      if (spoofLanguage && (locales === void 0 || locales === null)) locales = defaultLocale;
-      let options2 = args[1];
-      if (options2 === void 0 || options2 === null || typeof options2 !== "object") {
-        options2 = kind === "date" ? { year: "numeric", month: "numeric", day: "numeric" } : kind === "time" ? { hour: "numeric", minute: "numeric", second: "numeric" } : {
-          year: "numeric",
-          month: "numeric",
-          day: "numeric",
-          hour: "numeric",
-          minute: "numeric",
-          second: "numeric"
-        };
-      } else {
-        options2 = { ...options2 };
-      }
-      if (spoofTimeZone && options2.timeZone === void 0) options2.timeZone = timeZone;
-      try {
-        return new NativeDTF(locales, options2).format(new NativeDate(ms));
-      } catch (e) {
-        return Reflect.apply(NativeDate.prototype.toString, thisArg, []);
-      }
-    }
     if (spoofTimeZone || spoofLanguage) {
+      let localeArgs = function(args, kind) {
+        const next = Array.prototype.slice.call(args);
+        if (spoofLanguage && next[0] === void 0) next[0] = defaultLocale;
+        const options2 = next[1];
+        if (options2 === void 0) {
+          if (spoofTimeZone) {
+            next[1] = kind === "date" ? { year: "numeric", month: "numeric", day: "numeric", timeZone } : kind === "time" ? { hour: "numeric", minute: "numeric", second: "numeric", timeZone } : {
+              year: "numeric",
+              month: "numeric",
+              day: "numeric",
+              hour: "numeric",
+              minute: "numeric",
+              second: "numeric",
+              timeZone
+            };
+          }
+        } else if (spoofTimeZone && options2 !== null) {
+          const bag = Object(options2);
+          if (bag.timeZone === void 0) next[1] = { ...bag, timeZone };
+        }
+        return next;
+      };
+      const nativeToLocaleString = proto.toLocaleString;
+      const nativeToLocaleDateString = proto.toLocaleDateString;
+      const nativeToLocaleTimeString = proto.toLocaleTimeString;
       replaceMethod2(proto, "toLocaleString", function(...args) {
-        return localeFormat(this, args, "datetime");
+        return Reflect.apply(nativeToLocaleString, this, localeArgs(args, "datetime"));
       });
       replaceMethod2(proto, "toLocaleDateString", function(...args) {
-        return localeFormat(this, args, "date");
+        return Reflect.apply(nativeToLocaleDateString, this, localeArgs(args, "date"));
       });
       replaceMethod2(proto, "toLocaleTimeString", function(...args) {
-        return localeFormat(this, args, "time");
+        return Reflect.apply(nativeToLocaleTimeString, this, localeArgs(args, "time"));
       });
     }
     if (spoofTimeZone || spoofLanguage) {
@@ -2965,6 +3045,595 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/speech.ts
+  var installedRealms6 = /* @__PURE__ */ new WeakSet();
+  var WINDOWS_VOICES = {
+    en: { lang: "en-US", names: ["Zira", "David", "Mark"] },
+    "en-gb": { lang: "en-GB", names: ["Hazel", "George"] },
+    ja: { lang: "ja-JP", names: ["Haruka", "Ayumi", "Ichiro", "Sayaka"] },
+    "zh-cn": { lang: "zh-CN", names: ["Huihui", "Yaoyao", "Kangkang"] },
+    "zh-tw": { lang: "zh-TW", names: ["Hanhan", "Yating", "Zhiwei"] },
+    "zh-hk": { lang: "zh-HK", names: ["Tracy", "Danny"] },
+    zh: { lang: "zh-CN", names: ["Huihui", "Yaoyao", "Kangkang"] },
+    ko: { lang: "ko-KR", names: ["Heami"] },
+    de: { lang: "de-DE", names: ["Hedda", "Katja", "Stefan"] },
+    fr: { lang: "fr-FR", names: ["Hortense", "Julie", "Paul"] },
+    "fr-ca": { lang: "fr-CA", names: ["Nathalie"] },
+    es: { lang: "es-ES", names: ["Helena", "Laura", "Pablo"] },
+    it: { lang: "it-IT", names: ["Elsa", "Cosimo"] },
+    pt: { lang: "pt-BR", names: ["Maria", "Daniel"] },
+    "pt-pt": { lang: "pt-PT", names: ["Maria", "Daniel"] },
+    ru: { lang: "ru-RU", names: ["Irina", "Pavel"] },
+    ar: { lang: "ar-SA", names: ["Hoda", "Naayf"] },
+    hi: { lang: "hi-IN", names: ["Hemant", "Kalpana"] },
+    nl: { lang: "nl-NL", names: ["Frank", "Lotte"] },
+    pl: { lang: "pl-PL", names: ["Paulina", "Marek"] },
+    tr: { lang: "tr-TR", names: ["Tolga"] },
+    sv: { lang: "sv-SE", names: ["Hedvig"] },
+    da: { lang: "da-DK", names: ["Helle"] },
+    nb: { lang: "nb-NO", names: ["Hulda"] },
+    no: { lang: "nb-NO", names: ["Hulda"] },
+    fi: { lang: "fi-FI", names: ["Heidi"] },
+    cs: { lang: "cs-CZ", names: ["Vlasta"] },
+    el: { lang: "el-GR", names: ["Stefanos"] },
+    he: { lang: "he-IL", names: ["Asaf"] },
+    hu: { lang: "hu-HU", names: ["Szabolcs"] },
+    id: { lang: "id-ID", names: ["Andika"] },
+    th: { lang: "th-TH", names: ["Pattara"] },
+    vi: { lang: "vi-VN", names: ["An"] },
+    uk: { lang: "uk-UA", names: ["Polina"] },
+    ro: { lang: "ro-RO", names: ["Andrei"] },
+    bg: { lang: "bg-BG", names: ["Ivan"] },
+    ca: { lang: "ca-ES", names: ["Herena"] },
+    fa: { lang: "fa-IR", names: ["Dilara"] },
+    ms: { lang: "ms-MY", names: ["Yasmin"] },
+    sk: { lang: "sk-SK", names: ["Filip"] },
+    sl: { lang: "sl-SI", names: ["Lado"] },
+    hr: { lang: "hr-HR", names: ["Matej"] },
+    sr: { lang: "sr-RS", names: ["Nikola"] },
+    lt: { lang: "lt-LT", names: ["Ona"] },
+    lv: { lang: "lv-LV", names: ["Liene"] },
+    et: { lang: "et-EE", names: ["Kale"] },
+    is: { lang: "is-IS", names: ["Gudrun"] }
+  };
+  var MACOS_VOICES = {
+    en: { lang: "en-US", names: ["Samantha", "Alex", "Ava"] },
+    "en-gb": { lang: "en-GB", names: ["Daniel", "Kate"] },
+    "en-au": { lang: "en-AU", names: ["Karen", "Lee"] },
+    "en-ie": { lang: "en-IE", names: ["Moira"] },
+    "en-in": { lang: "en-IN", names: ["Veena", "Rishi"] },
+    "en-za": { lang: "en-ZA", names: ["Tessa"] },
+    ja: { lang: "ja-JP", names: ["Kyoko", "Otoya"] },
+    "zh-cn": { lang: "zh-CN", names: ["Ting-Ting"] },
+    "zh-tw": { lang: "zh-TW", names: ["Mei-Jia"] },
+    "zh-hk": { lang: "zh-HK", names: ["Sin-ji"] },
+    zh: { lang: "zh-CN", names: ["Ting-Ting"] },
+    ko: { lang: "ko-KR", names: ["Yuna"] },
+    de: { lang: "de-DE", names: ["Anna", "Markus"] },
+    fr: { lang: "fr-FR", names: ["Thomas", "Amelie"] },
+    "fr-ca": { lang: "fr-CA", names: ["Amelie"] },
+    es: { lang: "es-ES", names: ["Monica", "Jorge"] },
+    "es-mx": { lang: "es-MX", names: ["Paulina"] },
+    it: { lang: "it-IT", names: ["Alice", "Luca"] },
+    pt: { lang: "pt-BR", names: ["Luciana", "Felipe"] },
+    "pt-pt": { lang: "pt-PT", names: ["Joana"] },
+    ru: { lang: "ru-RU", names: ["Milena", "Yuri"] },
+    ar: { lang: "ar-SA", names: ["Majed"] },
+    hi: { lang: "hi-IN", names: ["Lekha"] },
+    nl: { lang: "nl-NL", names: ["Xander"] },
+    pl: { lang: "pl-PL", names: ["Zosia"] },
+    tr: { lang: "tr-TR", names: ["Yelda"] },
+    sv: { lang: "sv-SE", names: ["Alva"] },
+    da: { lang: "da-DK", names: ["Sara"] },
+    nb: { lang: "nb-NO", names: ["Nora"] },
+    no: { lang: "nb-NO", names: ["Nora"] },
+    fi: { lang: "fi-FI", names: ["Satu"] },
+    cs: { lang: "cs-CZ", names: ["Iveta"] },
+    el: { lang: "el-GR", names: ["Melina"] },
+    he: { lang: "he-IL", names: ["Carmit"] },
+    hu: { lang: "hu-HU", names: ["Mariska"] },
+    id: { lang: "id-ID", names: ["Damayanti"] },
+    th: { lang: "th-TH", names: ["Kanya"] },
+    vi: { lang: "vi-VN", names: ["Linh"] },
+    uk: { lang: "uk-UA", names: ["Lesya"] },
+    ro: { lang: "ro-RO", names: ["Ioana"] },
+    bg: { lang: "bg-BG", names: ["Daria"] },
+    ca: { lang: "ca-ES", names: ["Montse"] },
+    sk: { lang: "sk-SK", names: ["Laura"] },
+    hr: { lang: "hr-HR", names: ["Lana"] }
+  };
+  var GOOGLE_VOICES = {
+    "en-us": [{ name: "Google US English", lang: "en-US" }],
+    "en-gb": [
+      { name: "Google UK English Female", lang: "en-GB" },
+      { name: "Google UK English Male", lang: "en-GB" }
+    ],
+    "en-au": [{ name: "Google Australian English", lang: "en-AU" }],
+    "en-in": [{ name: "Google Indian English", lang: "en-IN" }],
+    en: [{ name: "Google US English", lang: "en-US" }],
+    ja: [{ name: "Google \u65E5\u672C\u8A9E", lang: "ja-JP" }],
+    "zh-cn": [{ name: "Google \u4E2D\u6587\uFF08\u666E\u901A\u8BDD\uFF09", lang: "zh-CN" }],
+    "zh-tw": [{ name: "Google \u4E2D\u6587\uFF08\u7E41\u9AD4\uFF09", lang: "zh-TW" }],
+    "zh-hk": [{ name: "Google \u7CB5\u8A9E\uFF08\u9999\u6E2F\uFF09", lang: "zh-HK" }],
+    zh: [{ name: "Google \u4E2D\u6587\uFF08\u666E\u901A\u8BDD\uFF09", lang: "zh-CN" }],
+    ko: [{ name: "Google \uD55C\uAD6D\uC758", lang: "ko-KR" }],
+    de: [{ name: "Google Deutsch", lang: "de-DE" }],
+    fr: [{ name: "Google fran\xE7ais", lang: "fr-FR" }],
+    "es-es": [{ name: "Google espa\xF1ol", lang: "es-ES" }],
+    "es-us": [{ name: "Google espa\xF1ol de Estados Unidos", lang: "es-US" }],
+    es: [{ name: "Google espa\xF1ol", lang: "es-ES" }],
+    it: [{ name: "Google italiano", lang: "it-IT" }],
+    "pt-br": [{ name: "Google portugu\xEAs do Brasil", lang: "pt-BR" }],
+    pt: [{ name: "Google portugu\xEAs do Brasil", lang: "pt-BR" }],
+    ru: [{ name: "Google \u0440\u0443\u0441\u0441\u043A\u0438\u0439", lang: "ru-RU" }],
+    ar: [{ name: "Google \u0627\u0644\u0639\u0631\u0628\u064A\u0629", lang: "ar-SA" }],
+    hi: [{ name: "Google \u0939\u093F\u0928\u094D\u0926\u0940", lang: "hi-IN" }],
+    nl: [{ name: "Google Nederlands", lang: "nl-NL" }],
+    pl: [{ name: "Google polski", lang: "pl-PL" }],
+    tr: [{ name: "Google T\xFCrk\xE7e", lang: "tr-TR" }],
+    sv: [{ name: "Google svenska", lang: "sv-SE" }],
+    da: [{ name: "Google dansk", lang: "da-DK" }],
+    nb: [{ name: "Google norsk", lang: "nb-NO" }],
+    no: [{ name: "Google norsk", lang: "nb-NO" }],
+    fi: [{ name: "Google suomi", lang: "fi-FI" }],
+    cs: [{ name: "Google \u010De\u0161tina", lang: "cs-CZ" }],
+    el: [{ name: "Google \u0395\u03BB\u03BB\u03B7\u03BD\u03B9\u03BA\u03AC", lang: "el-GR" }],
+    he: [{ name: "Google \u05E2\u05D1\u05E8\u05D9\u05EA", lang: "he-IL" }],
+    hu: [{ name: "Google magyar", lang: "hu-HU" }],
+    id: [{ name: "Google Bahasa Indonesia", lang: "id-ID" }],
+    th: [{ name: "Google \u0E44\u0E17\u0E22", lang: "th-TH" }],
+    vi: [{ name: "Google Ti\u1EBFng Vi\u1EC7t", lang: "vi-VN" }],
+    uk: [{ name: "Google \u0443\u043A\u0440\u0430\u0457\u043D\u0441\u044C\u043A\u0430", lang: "uk-UA" }],
+    ro: [{ name: "Google rom\xE2n\u0103", lang: "ro-RO" }],
+    bg: [{ name: "Google \u0431\u044A\u043B\u0433\u0430\u0440\u0441\u043A\u0438", lang: "bg-BG" }],
+    ca: [{ name: "Google catal\xE0", lang: "ca-ES" }]
+  };
+  var WINDOWS_LABELS = {
+    "zh-cn": "Chinese (Simplified)",
+    "zh-tw": "Chinese (Traditional)",
+    "zh-hk": "Chinese (Traditional, Hong Kong S.A.R.)"
+  };
+  function normalizeLocales(value) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of value) {
+      if (typeof item !== "string") continue;
+      const text = item.trim();
+      if (!text || text.length > 24) continue;
+      let canonical = text;
+      try {
+        if (typeof Intl !== "undefined" && typeof Intl.getCanonicalLocales === "function") {
+          const list = Intl.getCanonicalLocales(text);
+          canonical = list && list[0] ? list[0] : "";
+        }
+      } catch (e) {
+        continue;
+      }
+      if (!canonical) continue;
+      const key = canonical.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(canonical);
+    }
+    return out;
+  }
+  function splitLocale(locale) {
+    const parts = locale.replace(/_/g, "-").split("-").filter(Boolean);
+    const base = (parts[0] || "en").toLowerCase();
+    let region = "";
+    for (let i = 1; i < parts.length; i++) {
+      if (/^[A-Za-z]{2}$/.test(parts[i]) || /^\d{3}$/.test(parts[i])) {
+        region = parts[i].toUpperCase();
+      }
+    }
+    return { base, key: region ? base + "-" + region.toLowerCase() : base, region };
+  }
+  function displayName(locales, type, code) {
+    try {
+      const names = new Intl.DisplayNames(locales, { type });
+      const value = names.of(code);
+      return typeof value === "string" ? value : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  function windowsLabel(language) {
+    const { base, key, region } = splitLocale(language);
+    if (Object.prototype.hasOwnProperty.call(WINDOWS_LABELS, key)) return WINDOWS_LABELS[key];
+    const name = displayName(["en"], "language", base) || base;
+    const place = region ? displayName(["en"], "region", region) || region : "";
+    return place ? name + " (" + place + ")" : name;
+  }
+  function endonym(locale, base) {
+    const name = displayName([locale], "language", base);
+    return name && name !== base ? name : base;
+  }
+  function tableVoices(table, key, base) {
+    if (Object.prototype.hasOwnProperty.call(table, key)) return table[key];
+    if (Object.prototype.hasOwnProperty.call(table, base)) return table[base];
+    return null;
+  }
+  function googleVoices(locale, key, base) {
+    let specs;
+    if (Object.prototype.hasOwnProperty.call(GOOGLE_VOICES, key)) {
+      specs = GOOGLE_VOICES[key];
+    } else if (Object.prototype.hasOwnProperty.call(GOOGLE_VOICES, base)) {
+      specs = GOOGLE_VOICES[base];
+    } else {
+      specs = [{ name: "Google " + endonym(locale, base), lang: locale }];
+    }
+    return specs.map((item) => ({
+      name: item.name,
+      lang: item.lang || locale,
+      localService: false
+    }));
+  }
+  function buildVoiceSpecs(platform, locale) {
+    const { base, key } = splitLocale(locale);
+    const specs = [];
+    if (platform === "win") {
+      const local = tableVoices(WINDOWS_VOICES, key, base);
+      if (local) {
+        const label = windowsLabel(local.lang);
+        for (const persona of local.names) {
+          specs.push({
+            name: "Microsoft " + persona + " - " + label,
+            lang: local.lang,
+            localService: true
+          });
+        }
+      }
+      specs.push(...googleVoices(locale, key, base));
+    } else if (platform === "mac") {
+      const local = tableVoices(MACOS_VOICES, key, base);
+      if (local) {
+        for (const name of local.names) {
+          specs.push({ name, lang: local.lang, localService: true });
+        }
+      } else {
+        specs.push(...googleVoices(locale, key, base));
+      }
+    } else {
+      specs.push(...googleVoices(locale, key, base));
+    }
+    const unique = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const spec of specs) {
+      const id = spec.name + "|" + spec.lang;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unique.push(spec);
+    }
+    return unique;
+  }
+  function hashVoice(seed, name, index) {
+    let h = 2166136261;
+    if (seed) {
+      for (let i = 0; i < seed.length; i++) {
+        h = Math.imul(h ^ seed[i], 16777619);
+      }
+    }
+    for (let i = 0; i < name.length; i++) {
+      h = Math.imul(h ^ name.charCodeAt(i), 16777619);
+    }
+    h = Math.imul(h ^ index, 16777619);
+    return h >>> 0;
+  }
+  function orderSpecs(specs, seed) {
+    if (specs.length <= 2) return specs.slice();
+    const rest = specs.slice(1).map((spec, index) => ({
+      spec,
+      rank: hashVoice(seed, spec.name, index),
+      index
+    }));
+    rest.sort((a, b) => a.rank - b.rank || a.index - b.index);
+    return [specs[0], ...rest.map((item) => item.spec)];
+  }
+  function resolvePlatform2(G, requested) {
+    if (requested === "win" || requested === "mac" || requested === "linux") return requested;
+    try {
+      const nav = G && G.navigator ? G.navigator : {};
+      const platform = String(nav.platform || "");
+      const ua = String(nav.userAgent || "");
+      if (/^win/i.test(platform) || /windows/i.test(ua)) return "win";
+      if (/^mac|iphone|ipad|ipod/i.test(platform) || /mac os x|macintosh|iphone|ipad/i.test(ua)) {
+        return "mac";
+      }
+    } catch (e) {
+    }
+    return "linux";
+  }
+  function replaceVoiceGetter(proto, prop, lookup) {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(proto, prop);
+      if (!desc || typeof desc.get !== "function" || desc.configurable === false) return false;
+      const nativeGet = desc.get;
+      const wrapped = new Proxy(nativeGet, {
+        apply(target, thisArg, args) {
+          if (thisArg && typeof thisArg === "object") {
+            const data = lookup(thisArg);
+            if (data) return data[prop];
+          }
+          return Reflect.apply(target, thisArg, args);
+        }
+      });
+      Object.defineProperty(proto, prop, {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: wrapped
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function replaceAccessor(proto, prop, handlers) {
+    try {
+      const desc = Object.getOwnPropertyDescriptor(proto, prop);
+      if (!desc || typeof desc.get !== "function" || typeof desc.set !== "function" || desc.configurable === false) {
+        return false;
+      }
+      const nativeGet = desc.get;
+      const nativeSet = desc.set;
+      const wrappedGet = new Proxy(nativeGet, {
+        apply(target, thisArg, args) {
+          return handlers.get(target, thisArg, args);
+        }
+      });
+      const wrappedSet = new Proxy(nativeSet, {
+        apply(target, thisArg, args) {
+          return handlers.set(target, thisArg, args);
+        }
+      });
+      Object.defineProperty(proto, prop, {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: wrappedGet,
+        set: wrappedSet
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+  function install4(G, locale, platform, seed) {
+    const SynthCtor = G.SpeechSynthesis;
+    const VoiceProto = G.SpeechSynthesisVoice && G.SpeechSynthesisVoice.prototype;
+    const UtteranceCtor = G.SpeechSynthesisUtterance;
+    const UtteranceProto = UtteranceCtor && UtteranceCtor.prototype;
+    const synth = G.speechSynthesis;
+    if (!SynthCtor || !SynthCtor.prototype || !VoiceProto || !UtteranceCtor || !UtteranceProto || !synth) {
+      return;
+    }
+    const SynthProto = SynthCtor.prototype;
+    const synthDesc = Object.getOwnPropertyDescriptor(SynthProto, "getVoices");
+    const speakDesc = Object.getOwnPropertyDescriptor(SynthProto, "speak");
+    const voiceDesc = Object.getOwnPropertyDescriptor(UtteranceProto, "voice");
+    const langDesc = Object.getOwnPropertyDescriptor(UtteranceProto, "lang");
+    if (!synthDesc || typeof synthDesc.value !== "function" || synthDesc.configurable === false || !speakDesc || typeof speakDesc.value !== "function" || speakDesc.configurable === false || !voiceDesc || typeof voiceDesc.get !== "function" || typeof voiceDesc.set !== "function" || voiceDesc.configurable === false || !langDesc || typeof langDesc.get !== "function" || typeof langDesc.set !== "function" || langDesc.configurable === false) {
+      return;
+    }
+    for (const prop of ["voiceURI", "name", "lang", "localService", "default"]) {
+      const desc = Object.getOwnPropertyDescriptor(VoiceProto, prop);
+      if (!desc || typeof desc.get !== "function" || desc.configurable === false) return;
+    }
+    const nativeGetVoices = synthDesc.value;
+    const nativeVoiceSet = voiceDesc.set;
+    const nativeLangGet = langDesc.get;
+    const nativeArraySlice = G.Array.prototype.slice;
+    const getOwnPropertyDescriptor = G.Object.getOwnPropertyDescriptor;
+    const getPrototypeOf = G.Object.getPrototypeOf;
+    const specs = orderSpecs(buildVoiceSpecs(platform, locale), seed);
+    if (specs.length === 0) return;
+    const syntheticVoices = /* @__PURE__ */ new WeakMap();
+    const appVoices = /* @__PURE__ */ new WeakMap();
+    const syntheticLang = /* @__PURE__ */ new WeakMap();
+    const voiceList = [];
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i];
+      const voice = Object.create(VoiceProto);
+      const data = {
+        voiceURI: spec.name,
+        name: spec.name,
+        lang: spec.lang,
+        localService: spec.localService,
+        default: i === 0
+      };
+      syntheticVoices.set(voice, data);
+      voiceList.push(voice);
+    }
+    function readNativeVoices() {
+      try {
+        const list = Reflect.apply(nativeGetVoices, synth, []);
+        if (Array.isArray(list)) return list;
+        const out = [];
+        const length = Number(list && list.length) || 0;
+        for (let i = 0; i < length; i++) out[i] = list[i];
+        return out;
+      } catch (e) {
+        return [];
+      }
+    }
+    function normalizeLang(value) {
+      return String(value || "").replace(/_/g, "-").toLowerCase();
+    }
+    function baseLang(value) {
+      return value.split("-")[0] || "";
+    }
+    function nativeVoiceFor(voice) {
+      const data = syntheticVoices.get(voice);
+      if (!data) return null;
+      const nativeVoices = readNativeVoices();
+      if (nativeVoices.length === 0) return null;
+      const target = normalizeLang(data.lang);
+      const targetBase = baseLang(target);
+      const exact = [];
+      const related = [];
+      for (let i = 0; i < nativeVoices.length; i++) {
+        const item = nativeVoices[i];
+        let lang = "";
+        try {
+          lang = normalizeLang(item.lang);
+        } catch (e) {
+        }
+        if (lang === target) exact[exact.length] = item;
+        if (lang && baseLang(lang) === targetBase) related[related.length] = item;
+      }
+      const pool = exact.length > 0 ? exact : related;
+      if (pool.length === 0) return null;
+      let defaultIndex = -1;
+      for (let i = 0; i < pool.length; i++) {
+        let isDefault = false;
+        try {
+          isDefault = !!pool[i].default;
+        } catch (e) {
+        }
+        if (isDefault) {
+          defaultIndex = i;
+          break;
+        }
+      }
+      if (defaultIndex > 0) {
+        const first = pool[0];
+        for (let i = defaultIndex; i > 0; i--) pool[i] = pool[i - 1];
+        pool[0] = first;
+      }
+      let index = -1;
+      for (let i = 0; i < voiceList.length; i++) {
+        if (voiceList[i] === voice) {
+          index = i;
+          break;
+        }
+      }
+      return pool[(index < 0 ? 0 : index) % pool.length] || pool[0] || null;
+    }
+    function findAccessor(target, prop) {
+      let current = target;
+      for (let i = 0; i < 16 && current; i++) {
+        const desc = getOwnPropertyDescriptor(current, prop);
+        if (desc && (typeof desc.get === "function" || typeof desc.set === "function")) return desc;
+        current = getPrototypeOf(current);
+      }
+      return null;
+    }
+    for (const prop of ["voiceURI", "name", "lang", "localService", "default"]) {
+      if (!replaceVoiceGetter(VoiceProto, prop, (voice) => syntheticVoices.get(voice))) return;
+    }
+    if (!replaceAccessor(UtteranceProto, "voice", {
+      get(target, thisArg, args) {
+        if (thisArg && typeof thisArg === "object" && appVoices.has(thisArg)) {
+          return appVoices.get(thisArg);
+        }
+        return Reflect.apply(target, thisArg, args);
+      },
+      set(target, thisArg, args) {
+        const value = args[0];
+        if (value && typeof value === "object" && syntheticVoices.has(value)) {
+          const mapped = nativeVoiceFor(value);
+          const result2 = Reflect.apply(target, thisArg, [mapped]);
+          appVoices.set(thisArg, value);
+          return result2;
+        }
+        const result = Reflect.apply(target, thisArg, args);
+        appVoices.delete(thisArg);
+        return result;
+      }
+    })) return;
+    if (!replaceAccessor(UtteranceProto, "lang", {
+      get(target, thisArg, args) {
+        if (thisArg && typeof thisArg === "object" && syntheticLang.has(thisArg)) {
+          const nativeValue = Reflect.apply(target, thisArg, args);
+          if (nativeValue === syntheticLang.get(thisArg)) return "";
+          syntheticLang.delete(thisArg);
+          return nativeValue;
+        }
+        return Reflect.apply(target, thisArg, args);
+      },
+      set(target, thisArg, args) {
+        const result = Reflect.apply(target, thisArg, args);
+        let value = "";
+        try {
+          value = Reflect.apply(nativeLangGet, thisArg, []);
+        } catch (e) {
+        }
+        if (value === "") {
+          try {
+            Reflect.apply(target, thisArg, [locale]);
+            syntheticLang.set(thisArg, locale);
+          } catch (e) {
+            syntheticLang.delete(thisArg);
+          }
+        } else {
+          syntheticLang.delete(thisArg);
+        }
+        return result;
+      }
+    })) return;
+    if (!defineNativeMethod(SynthProto, "speak", (target, thisArg, args) => {
+      try {
+        Reflect.apply(nativeGetVoices, thisArg, []);
+      } catch (e) {
+        return Reflect.apply(target, thisArg, args);
+      }
+      const utterance = args[0];
+      let validUtterance = false;
+      if (utterance && typeof utterance === "object") {
+        try {
+          Reflect.apply(nativeLangGet, utterance, []);
+          validUtterance = true;
+        } catch (e) {
+        }
+      }
+      if (validUtterance) {
+        const langAccessor = findAccessor(utterance, "lang");
+        if (langAccessor && langAccessor.get && langAccessor.set) {
+          try {
+            const visible = Reflect.apply(langAccessor.get, utterance, []);
+            if (visible === "") Reflect.apply(langAccessor.set, utterance, [""]);
+          } catch (e) {
+          }
+        }
+        const virtual = appVoices.get(utterance);
+        if (virtual) {
+          try {
+            const mapped = nativeVoiceFor(virtual);
+            Reflect.apply(nativeVoiceSet, utterance, [mapped]);
+          } catch (e) {
+          }
+        } else {
+          const voiceAccessor = findAccessor(utterance, "voice");
+          if (voiceAccessor && voiceAccessor.get && voiceAccessor.set) {
+            try {
+              const visible = Reflect.apply(voiceAccessor.get, utterance, []);
+              if (visible) Reflect.apply(voiceAccessor.set, utterance, [visible]);
+            } catch (e) {
+            }
+          }
+        }
+      }
+      return Reflect.apply(target, thisArg, args);
+    })) return;
+    if (!defineNativeMethod(SynthProto, "getVoices", (target, thisArg, args) => {
+      Reflect.apply(target, thisArg, args);
+      return Reflect.apply(nativeArraySlice, voiceList, []);
+    })) return;
+  }
+  function installSpeechSynthesisProtection(options2) {
+    const realm = options2 && options2.realm ? options2.realm : globalThis;
+    if (!realm || installedRealms6.has(realm)) return;
+    const languages = normalizeLocales(options2 && options2.languages);
+    if (languages.length === 0) return;
+    const locale = languages[0];
+    const platform = resolvePlatform2(realm, options2 ? options2.platform : void 0);
+    const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : null;
+    try {
+      install4(realm, locale, platform, seed);
+      installedRealms6.add(realm);
+    } catch (e) {
+    }
+  }
+
   // src/session.ts
   var SESSION_KEY_LEN = 32;
   var SITE_HKDF_SALT = "fpguard-site-v1";
@@ -2991,7 +3660,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       canvas: hmacSha256(siteKey, "canvas"),
       audio: hmacSha256(siteKey, "audio"),
       webgl: hmacSha256(siteKey, "webgl"),
-      fonts: hmacSha256(siteKey, "fonts")
+      fonts: hmacSha256(siteKey, "fonts"),
+      speech: hmacSha256(siteKey, "speech")
     };
   }
   function detectPlatform(win) {
@@ -3553,16 +4223,16 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/third-party-cookies.ts
-  var installedRealms6 = /* @__PURE__ */ new WeakSet();
+  var installedRealms7 = /* @__PURE__ */ new WeakSet();
   function installThirdPartyCookieGuard(realm, thirdParty) {
-    if (!realm || !thirdParty || installedRealms6.has(realm)) return;
+    if (!realm || !thirdParty || installedRealms7.has(realm)) return;
     try {
-      install4(realm);
-      installedRealms6.add(realm);
+      install5(realm);
+      installedRealms7.add(realm);
     } catch (e) {
     }
   }
-  function install4(G) {
+  function install5(G) {
     const Doc = G.Document;
     if (Doc && Doc.prototype) {
       try {
@@ -3830,7 +4500,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   var GL_UNMASKED_RENDERER = 37446;
   var GL_MAX_TEXTURE_SIZE = 3379;
   var DEBUG_EXTENSION = "WEBGL_debug_renderer_info";
-  var installedRealms7 = /* @__PURE__ */ new WeakSet();
+  var installedRealms8 = /* @__PURE__ */ new WeakSet();
   var patchedPrototypes = /* @__PURE__ */ new WeakSet();
   function readNative(context, nativeGetParameter, nativeGetExtension) {
     let extension;
@@ -3888,8 +4558,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
       configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
       const realm = options2 && options2.realm || globalThis;
-      if (installedRealms7.has(realm)) return;
-      installedRealms7.add(realm);
+      if (installedRealms8.has(realm)) return;
+      installedRealms8.add(realm);
       const G = realm;
       patchPrototype(G.WebGLRenderingContext && G.WebGLRenderingContext.prototype);
       patchPrototype(G.WebGL2RenderingContext && G.WebGL2RenderingContext.prototype);
@@ -3898,8 +4568,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/webgpu.ts
-  var installedRealms8 = /* @__PURE__ */ new WeakSet();
-  var adapterProxies = /* @__PURE__ */ new WeakMap();
+  var installedRealms9 = /* @__PURE__ */ new WeakSet();
   var infoProxies = /* @__PURE__ */ new WeakMap();
   function wrapInfo(nativeInfo, profile, G) {
     const existing = nativeInfo && typeof nativeInfo === "object" ? infoProxies.get(nativeInfo) : void 0;
@@ -3943,40 +4612,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     if (nativeInfo && typeof nativeInfo === "object") infoProxies.set(nativeInfo, proxy);
     return proxy;
   }
-  function wrapAdapter(nativeAdapter, nativeInfo, profile, G) {
-    const cached = adapterProxies.get(nativeAdapter);
-    if (cached) return cached;
-    const spoofInfo = wrapInfo(nativeInfo, profile, G);
-    const methods = /* @__PURE__ */ new Map();
-    const proxy = new Proxy(nativeAdapter, {
-      get(target, prop) {
-        if (prop === "info") return spoofInfo;
-        if (prop === "requestAdapterInfo") {
-          if (typeof target.requestAdapterInfo !== "function") return void 0;
-          return () => Promise.resolve(spoofInfo);
-        }
-        const value = Reflect.get(target, prop, target);
-        if (typeof value === "function") {
-          let bound = methods.get(prop);
-          if (!bound) {
-            bound = value.bind(target);
-            methods.set(prop, bound);
-          }
-          return bound;
-        }
-        return value;
-      },
-      set(target, prop, value) {
-        return Reflect.set(target, prop, value, target);
-      },
-      has(target, prop) {
-        if (prop === "info" || prop === "requestAdapterInfo") return true;
-        return Reflect.has(target, prop);
-      }
-    });
-    adapterProxies.set(nativeAdapter, proxy);
-    return proxy;
-  }
   function ensureProfile(G, adapter, nativeInfo) {
     const current = currentGpuProfile();
     if (current) return current;
@@ -3994,55 +4629,56 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     })());
     return fromGpu ? gpuProfileFor(fromGpu) : null;
   }
-  async function wrapResolvedAdapter(nativeAdapter, G) {
-    if (!nativeAdapter || typeof nativeAdapter !== "object") return nativeAdapter;
-    if (adapterProxies.has(nativeAdapter)) return adapterProxies.get(nativeAdapter);
-    let nativeInfo = null;
-    try {
-      nativeInfo = nativeAdapter.info;
-    } catch (e) {
-    }
-    if (!nativeInfo && typeof nativeAdapter.requestAdapterInfo === "function") {
-      try {
-        nativeInfo = await nativeAdapter.requestAdapterInfo();
-      } catch (e) {
-      }
-    }
-    const profile = ensureProfile(G, nativeAdapter, nativeInfo);
-    if (!profile) return nativeAdapter;
-    return wrapAdapter(nativeAdapter, nativeInfo, profile, G);
+  function spoofAdapterInfo(adapter, nativeInfo, G) {
+    if (!nativeInfo || typeof nativeInfo !== "object") return nativeInfo;
+    const profile = ensureProfile(G, adapter, nativeInfo);
+    if (!profile) return nativeInfo;
+    return wrapInfo(nativeInfo, profile, G);
   }
   function installWebGPUProtection(options2) {
     try {
       const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
       configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
       const realm = options2 && options2.realm || globalThis;
-      if (installedRealms8.has(realm)) return;
+      if (installedRealms9.has(realm)) return;
       const G = realm;
       const gpuProto = G.GPU && G.GPU.prototype;
-      if (!gpuProto || typeof gpuProto.requestAdapter !== "function") return;
-      installedRealms8.add(realm);
-      const nativeRequest = gpuProto.requestAdapter;
-      gpuProto.requestAdapter = new Proxy(nativeRequest, {
-        apply(target, thisArg, args) {
-          const result = Reflect.apply(target, thisArg, args);
-          if (!result || typeof result.then !== "function") return result;
-          return result.then((adapter) => wrapResolvedAdapter(adapter, G));
-        }
+      const adapterProto = G.GPUAdapter && G.GPUAdapter.prototype;
+      if (!gpuProto || typeof gpuProto.requestAdapter !== "function" || !adapterProto) return;
+      const infoDesc = Object.getOwnPropertyDescriptor(adapterProto, "info");
+      if (!infoDesc || typeof infoDesc.get !== "function" || infoDesc.configurable === false) return;
+      installedRealms9.add(realm);
+      const nativeGetInfo = infoDesc.get;
+      Object.defineProperty(adapterProto, "info", {
+        ...infoDesc,
+        get: new Proxy(nativeGetInfo, {
+          apply(target, thisArg, args) {
+            const nativeInfo = Reflect.apply(target, thisArg, args);
+            return spoofAdapterInfo(thisArg, nativeInfo, G);
+          }
+        })
       });
+      const nativeRequestInfo = adapterProto.requestAdapterInfo;
+      if (typeof nativeRequestInfo === "function") {
+        adapterProto.requestAdapterInfo = new Proxy(nativeRequestInfo, {
+          apply(target, thisArg, args) {
+            return Promise.resolve(Reflect.apply(target, thisArg, args)).then((nativeInfo) => spoofAdapterInfo(thisArg, nativeInfo, G));
+          }
+        });
+      }
     } catch (e) {
     }
   }
 
   // src/worker.ts
-  var installedRealms9 = /* @__PURE__ */ new WeakSet();
+  var installedRealms10 = /* @__PURE__ */ new WeakSet();
   var MAX_TRACKED_BLOBS = 128;
   function installWorkerIdentityProtection(realm, localeProfile, builtUA) {
-    if (!realm || installedRealms9.has(realm)) return;
+    if (!realm || installedRealms10.has(realm)) return;
     if (!localeProfile && !builtUA) return;
     try {
-      install5(realm, localeProfile, builtUA);
-      installedRealms9.add(realm);
+      install6(realm, localeProfile, builtUA);
+      installedRealms10.add(realm);
     } catch (e) {
     }
   }
@@ -4073,7 +4709,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     } catch (e) {
     }
   }
-  function install5(G, profile, builtUA) {
+  function install6(G, profile, builtUA) {
     const URLObject = G.URL;
     const BlobCtor = G.Blob;
     const originalCreate = URLObject && URLObject.createObjectURL;
@@ -4081,7 +4717,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     if (typeof originalCreate !== "function" || typeof BlobCtor !== "function") return;
     const prelude = buildPrelude(profile, builtUA);
     const blobUrls = /* @__PURE__ */ new Map();
-    const wrappersByOriginal = /* @__PURE__ */ new Map();
+    const wrappedUrls = /* @__PURE__ */ new Map();
     function isBlob(value) {
       if (!value || typeof value !== "object") return false;
       if (typeof BlobCtor === "function" && value instanceof BlobCtor) return true;
@@ -4122,14 +4758,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
             const url = args[0];
             if (typeof url === "string") {
               blobUrls.delete(url);
-              const wrappers = wrappersByOriginal.get(url);
-              if (wrappers) {
-                wrappersByOriginal.delete(url);
-                for (const wrapperUrl of wrappers) {
-                  try {
-                    Reflect.apply(originalRevoke, URLObject, [wrapperUrl]);
-                  } catch (e) {
-                  }
+              const wrappedUrl = wrappedUrls.get(url);
+              if (wrappedUrl) {
+                wrappedUrls.delete(url);
+                try {
+                  Reflect.apply(originalRevoke, URLObject, [wrappedUrl]);
+                } catch (e) {
                 }
               }
             }
@@ -4142,12 +4776,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     function wrapBlobUrl(url, blob) {
       try {
+        const cached = wrappedUrls.get(url);
+        if (cached) return cached;
         const wrappedBlob = new BlobCtor([prelude, blob], { type: blob.type || "" });
         const wrappedUrl = createNative(wrappedBlob);
         if (!wrappedUrl) return null;
-        const list = wrappersByOriginal.get(url);
-        if (list) list.push(wrappedUrl);
-        else wrappersByOriginal.set(url, [wrappedUrl]);
+        wrappedUrls.set(url, wrappedUrl);
         return wrappedUrl;
       } catch (e) {
         return null;
@@ -4228,7 +4862,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/inject.ts
-  function install6(G, features, sessionKey, storedProfile) {
+  function install7(G, features, sessionKey, storedProfile) {
     const siteId = getTopLevelSiteId(G);
     const uaPreset = features.uaPreset;
     const platform = presetPlatform(uaPreset) || detectPlatform(G);
@@ -4290,6 +4924,17 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       if (localeProfile) {
         try {
           installLocaleProtection(realm, localeProfile);
+        } catch (e) {
+        }
+      }
+      if (features.languageSpoof && profile) {
+        try {
+          installSpeechSynthesisProtection({
+            realm,
+            languages: profile.languages,
+            platform,
+            seed: keys.speech
+          });
         } catch (e) {
         }
       }
@@ -4615,7 +5260,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     audio: ["\u97F3\u9891\u6307\u7EB9", "\u4E3A\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u6B63\u5E38\u64AD\u653E\u4FDD\u6301\u539F\u6837\u3002"],
     fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309 Windows\u3001macOS\u3001Linux \u7684\u9ED8\u8BA4\u5B57\u4F53\u5217\u8868\u8FD4\u56DE\u7ED3\u679C\u3002"],
     ipSpoof: ["\u65F6\u533A\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
-    languageSpoof: ["\u8BED\u8A00\u4F2A\u88C5", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u9875\u9762\u8BED\u8A00\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
+    languageSpoof: ["\u8BED\u8A00\u4F2A\u88C5", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u9875\u9762\u8BED\u8A00\u4E0E\u8BED\u97F3\u5408\u6210\u97F3\u8272\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u53EA\u5C4F\u853D\u7B2C\u4E09\u65B9\u5D4C\u5165\u5185\u5BB9\u7684\u9875\u9762 Cookie \u8BFB\u5199\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4FDD\u6301\u539F\u6837\u3002"],
     webrtc: ["WebRTC \u9632\u62A4", "\u963B\u6B62\u7F51\u9875\u5EFA\u7ACB WebRTC \u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u7F51\u9875\u901A\u8BDD\u3002"],
     diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"]
@@ -4665,7 +5310,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       countryName = names.of(profile.country) || profile.country;
     } catch (e) {
     }
-    const updated = state3.checkedAt ? new Date(state3.checkedAt).toLocaleString("zh-CN") : "\u672A\u77E5";
+    const updated = profile.updatedAt ? new Date(profile.updatedAt).toLocaleString("zh-CN") : "\u672A\u77E5";
     const prefix = state3.status === "stale" ? "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u7EE7\u7EED\u4F7F\u7528\uFF09" : "";
     return [
       prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 \u65F6\u533A " + profile.timeZone + " \xB7 \u8BED\u8A00 " + profile.languages.join(", ") + (state3.error ? " \xB7 " + state3.error : ""),
@@ -4788,10 +5433,15 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       refreshButton.onclick = (event) => {
         if (!event.isTrusted) return;
         refreshButton.disabled = true;
-        refreshProfile2().then(() => {
+        refreshProfile2().then((state3) => {
           refreshButton.disabled = false;
           update();
-          hint.textContent = "\u51FA\u53E3 IP \u5DF2\u5237\u65B0\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002";
+          if (state3.status === "ok") {
+            hint.textContent = "\u51FA\u53E3 IP \u5DF2\u5237\u65B0\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002";
+          } else {
+            const reason = state3.error ? "\uFF1A" + state3.error + "\uFF1B" : "\u3002";
+            hint.textContent = state3.status === "stale" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u7EE7\u7EED\u4F7F\u7528\u4E0A\u4E00\u4EFD\u914D\u7F6E\u3002" : state3.status === "error" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
+          }
         }).catch((error) => {
           refreshButton.disabled = false;
           hint.textContent = "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25\uFF1A" + String(error && error.message || error);
@@ -4955,7 +5605,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       const session = loadSession();
       sessionId = session.id;
       const profileState = readProfileState();
-      protectFrame = install6(page, active, session.key, profileState.profile);
+      protectFrame = install7(page, active, session.key, profileState.profile);
       ensureFrameListener();
     } catch {
       warning = "\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
