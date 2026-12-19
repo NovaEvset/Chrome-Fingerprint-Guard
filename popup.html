@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FP Guard</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>FP Guard</h1>
+      <p class="sub">Chrome 159+ · 网站指纹防护与环境伪装</p>
+    </div>
+    <label class="switch" title="启用扩展">
+      <input id="enabled" type="checkbox" aria-label="启用扩展">
+      <span></span>
+    </label>
+  </header>
+
+  <section class="status-card" aria-live="polite">
+    <p id="status" class="status">读取中…</p>
+    <p id="status-detail" class="status-detail"></p>
+  </section>
+
+  <section class="profile-card" aria-label="出口 IP 信息">
+    <div class="section-head">
+      <strong>出口 IP 与地区</strong>
+      <button id="refresh-profile" type="button">刷新出口 IP</button>
+    </div>
+    <p id="profile-status" class="status-detail" aria-live="polite">尚未检测。</p>
+    <p id="profile-detail" class="status-detail"></p>
+  </section>
+
+  <section class="checks" aria-label="功能开关">
+    <label>
+      <input id="canvas" type="checkbox">
+      <span>
+        <strong>画布指纹</strong>
+        <small>为每个画布加入轻微差异，同一画布重复读取和导出结果一致。</small>
+      </span>
+    </label>
+    <label>
+      <input id="webgl" type="checkbox">
+      <span>
+        <strong>显卡指纹</strong>
+        <small>让 WebGL 与 WebGPU 显示同一显卡型号，保留实际性能与画面。</small>
+      </span>
+    </label>
+    <label>
+      <input id="audio" type="checkbox">
+      <span>
+        <strong>音频指纹</strong>
+        <small>为音频读取结果加入轻微差异，正常播放保持原样。</small>
+      </span>
+    </label>
+    <label>
+      <input id="fonts" type="checkbox">
+      <span>
+        <strong>字体列表</strong>
+        <small>按 Windows、macOS、Linux 的默认字体列表返回结果。</small>
+      </span>
+    </label>
+    <label>
+      <input id="ipSpoof" type="checkbox">
+      <span>
+        <strong>时区与定位</strong>
+        <small>根据出口 IP 匹配时区和定位；查询失败时继续使用最近一次结果。</small>
+      </span>
+    </label>
+    <label>
+      <input id="languageSpoof" type="checkbox">
+      <span>
+        <strong>语言伪装</strong>
+        <small>根据出口 IP 匹配页面语言、请求语言与语音合成音色；查询失败时继续使用最近一次结果。</small>
+      </span>
+    </label>
+    <label>
+      <input id="blockThirdPartyCookies" type="checkbox">
+      <span>
+        <strong>阻止第三方 Cookie</strong>
+        <small>阻止嵌入内容携带或写入 Cookie，可能影响嵌入登录。</small>
+      </span>
+    </label>
+    <label>
+      <input id="webrtc" type="checkbox">
+      <span>
+        <strong>WebRTC 防护</strong>
+        <small>阻止网页建立 WebRTC 连接，可能影响网页通话。</small>
+      </span>
+    </label>
+    <label>
+      <input id="diag" type="checkbox">
+      <span>
+        <strong>诊断统计</strong>
+        <small>记录画布相关接口的调用次数和保护状态，不保存绘制内容或图像。</small>
+      </span>
+    </label>
+    <label>
+      <input id="clearCacheOnExit" type="checkbox">
+      <span>
+        <strong>退出后清理缓存</strong>
+        <small>浏览器退出后清理 HTTP 缓存与网站 CacheStorage，保留 Cookie 和本地存储。</small>
+      </span>
+    </label>
+  </section>
+
+  <section class="select-card">
+    <label for="uaPreset"><strong>浏览器标识</strong></label>
+    <select id="uaPreset"></select>
+    <p id="ua-preview" class="policy"></p>
+  </section>
+
+  <p id="webrtc-policy" class="policy" aria-live="polite"></p>
+  <p id="rule-status" class="policy" aria-live="polite"></p>
+  <pre id="diagnostics" class="diagnostics" aria-live="polite">诊断已关闭。</pre>
+  <p id="hint" class="hint" aria-live="polite"></p>
+
+  <div class="actions">
+    <button id="apply" class="primary">应用并刷新当前页</button>
+  </div>
+
+  <details class="notes">
+    <summary>说明</summary>
+    <p>同一会话内，同一网站及其子域共享防护参数。</p>
+    <p>刷新页面后会为画布重新生成扰动参数；纯色、全透明或极小画布的结果可能相同。</p>
+    <p>出口 IP 通过加密请求查询并缓存，定位使用所在地区的参考坐标，并非精确地址。</p>
+    <p>浏览器标识沿用当前浏览器版本，并同步字体与显卡平台。</p>
+    <p>阻止第三方 Cookie 会同时处理网络请求和页面脚本，嵌入的登录或支付可能失效。</p>
+    <p>浏览器完全退出后，会话参数会重新生成。WebRTC 防护会调整浏览器网络策略，已建立的连接保持有效。</p>
+    <p>退出后清理缓存需要“清除浏览数据”权限，在关闭所有窗口时尝试清理并在下次启动时补清；仅清理 HTTP 缓存与 CacheStorage，保留 Cookie、本地存储、IndexedDB 和登录状态。</p>
+    <p>处理器核心数、设备内存与实际图形画面保持原值。</p>
+  </details>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

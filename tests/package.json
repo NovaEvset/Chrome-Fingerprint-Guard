@@ -1,0 +1,15 @@
+{
+  "name": "fp-guard-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "host-class": "node host-class.mjs",
+    "smoke": "node smoke.mjs",
+    "extension": "node extension-smoke.mjs",
+    "profile": "node extension-profile.mjs",
+    "test": "node host-class.mjs && node smoke.mjs && node extension-smoke.mjs && node extension-profile.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

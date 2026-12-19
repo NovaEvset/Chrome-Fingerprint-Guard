@@ -1,0 +1,12 @@
+node_modules/
+tests/node_modules/
+tests/.playwright/
+tampermonkey/
+profiles/
+dist/
+.keys/
+*.log
+inject.js
+background.js
+popup.js
+webrtc-guard.js

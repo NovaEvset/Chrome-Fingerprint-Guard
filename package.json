@@ -1,0 +1,17 @@
+{
+  "name": "fp-guard",
+  "version": "0.7.4",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "export": "node tools/export-unpacked.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && npm --prefix tests test"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "tldts": "^6.1.0",
+    "typescript": "^5.7.0"
+  }
+}
