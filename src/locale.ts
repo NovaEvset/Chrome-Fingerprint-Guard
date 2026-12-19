@@ -125,10 +125,20 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     const guess = NativeDate.UTC(parts.year, parts.month - 1, parts.day,
       parts.hour, parts.minute, parts.second, parts.ms);
     if (!Number.isFinite(guess)) return NaN;
-    let stamp = guess - offsetMs(guess);
-    const secondOffset = offsetMs(stamp);
-    if (secondOffset !== offsetMs(guess)) stamp = guess - secondOffset;
-    return stamp;
+    const offsets: number[] = [];
+    for (const probe of [guess - 86400000, guess, guess + 86400000]) {
+      const offset = offsetMs(probe);
+      if (!offsets.includes(offset)) offsets.push(offset);
+    }
+    const valid: number[] = [];
+    const fallback: number[] = [];
+    for (const offset of offsets) {
+      const stamp = guess - offset;
+      fallback.push(stamp);
+      if (offsetMs(stamp) === offset) valid.push(stamp);
+    }
+    if (valid.length > 0) return Math.min(...valid);
+    return Math.max(...fallback);
   }
 
   function parseLocalString(value: string): number | null {
@@ -300,6 +310,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       return (proto.setFullYear as Function).call(this, value);
     });
     replaceMethod(proto, 'setMonth', function (this: any, month: any, day?: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.month = toNumber(month) + 1;
       if (day !== undefined) p.day = toNumber(day);
@@ -307,12 +318,14 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       return setLocal(this, p);
     });
     replaceMethod(proto, 'setDate', function (this: any, day: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.day = toNumber(day);
       if (!Number.isFinite(p.day)) return Reflect.apply(nativeSetTime, this, [NaN]);
       return setLocal(this, p);
     });
     replaceMethod(proto, 'setHours', function (this: any, hour: any, minute?: any, second?: any, ms?: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.hour = toNumber(hour);
       if (minute !== undefined) p.minute = toNumber(minute);
@@ -324,6 +337,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       return setLocal(this, p);
     });
     replaceMethod(proto, 'setMinutes', function (this: any, minute: any, second?: any, ms?: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.minute = toNumber(minute);
       if (second !== undefined) p.second = toNumber(second);
@@ -334,6 +348,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       return setLocal(this, p);
     });
     replaceMethod(proto, 'setSeconds', function (this: any, second: any, ms?: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.second = toNumber(second);
       if (ms !== undefined) p.ms = toNumber(ms);
@@ -341,6 +356,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
       return setLocal(this, p);
     });
     replaceMethod(proto, 'setMilliseconds', function (this: any, ms: any) {
+      if (!Number.isFinite(timeOf(this))) return Reflect.apply(nativeSetTime, this, [NaN]);
       const p = currentParts(timeOf(this));
       p.ms = toNumber(ms);
       if (!Number.isFinite(p.ms)) return Reflect.apply(nativeSetTime, this, [NaN]);
@@ -375,6 +391,7 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
         return new NativeDate(value);
       }
       const values = args.map((value) => Number(value));
+      if (values.length < 3) values[2] = 1;
       while (values.length < 7) values.push(0);
       if (values.slice(0, 7).some((value) => !Number.isFinite(value))) return new NativeDate(NaN);
       return new NativeDate(localToUtcMs({
@@ -407,38 +424,37 @@ export function applyLocale(G: any, profile: LocaleProfile): void {
     } catch (e) {}
   }
 
-  function localeFormat(thisArg: any, args: IArguments | any[], kind: 'datetime' | 'date' | 'time'): string {
-    const ms = timeOf(thisArg);
-    if (!Number.isFinite(ms)) return 'Invalid Date';
-    let locales = args[0];
-    if (spoofLanguage && (locales === undefined || locales === null)) locales = defaultLocale;
-    let options = args[1];
-    if (options === undefined || options === null || typeof options !== 'object') {
-      options = kind === 'date'
-        ? { year: 'numeric', month: 'numeric', day: 'numeric' }
-        : kind === 'time'
-          ? { hour: 'numeric', minute: 'numeric', second: 'numeric' }
-          : { year: 'numeric', month: 'numeric', day: 'numeric',
-              hour: 'numeric', minute: 'numeric', second: 'numeric' };
-    } else {
-      options = { ...options };
-    }
-    if (spoofTimeZone && options.timeZone === undefined) options.timeZone = timeZone;
-    try {
-      return new NativeDTF(locales, options).format(new NativeDate(ms));
-    } catch (e) {
-      return Reflect.apply(NativeDate.prototype.toString, thisArg, []);
-    }
-  }
   if (spoofTimeZone || spoofLanguage) {
+    const nativeToLocaleString = proto.toLocaleString;
+    const nativeToLocaleDateString = proto.toLocaleDateString;
+    const nativeToLocaleTimeString = proto.toLocaleTimeString;
+    function localeArgs(args: IArguments | any[], kind: 'datetime' | 'date' | 'time'): any[] {
+      const next = Array.prototype.slice.call(args);
+      if (spoofLanguage && next[0] === undefined) next[0] = defaultLocale;
+      const options = next[1];
+      if (options === undefined) {
+        if (spoofTimeZone) {
+          next[1] = kind === 'date'
+            ? { year: 'numeric', month: 'numeric', day: 'numeric', timeZone }
+            : kind === 'time'
+              ? { hour: 'numeric', minute: 'numeric', second: 'numeric', timeZone }
+              : { year: 'numeric', month: 'numeric', day: 'numeric',
+                  hour: 'numeric', minute: 'numeric', second: 'numeric', timeZone };
+        }
+      } else if (spoofTimeZone && options !== null) {
+        const bag = Object(options);
+        if (bag.timeZone === undefined) next[1] = { ...bag, timeZone };
+      }
+      return next;
+    }
     replaceMethod(proto, 'toLocaleString', function (this: any, ...args: any[]) {
-      return localeFormat(this, args, 'datetime');
+      return Reflect.apply(nativeToLocaleString, this, localeArgs(args, 'datetime'));
     });
     replaceMethod(proto, 'toLocaleDateString', function (this: any, ...args: any[]) {
-      return localeFormat(this, args, 'date');
+      return Reflect.apply(nativeToLocaleDateString, this, localeArgs(args, 'date'));
     });
     replaceMethod(proto, 'toLocaleTimeString', function (this: any, ...args: any[]) {
-      return localeFormat(this, args, 'time');
+      return Reflect.apply(nativeToLocaleTimeString, this, localeArgs(args, 'time'));
     });
   }
 
