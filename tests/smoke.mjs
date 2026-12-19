@@ -389,26 +389,25 @@ async function main() {
       audioA.channel !== audioB.channel, audioA.channel + ' vs ' + audioB.channel);
 
     const copyProbe = await pageA.evaluate(async () => {
-      const ctx = new OfflineAudioContext(1, 256, 44100);
-      const osc = ctx.createOscillator();
-      osc.connect(ctx.destination);
-      osc.start(0);
-      const buf = await ctx.startRendering();
-      const first = buf.getChannelData(0);
-      const second = buf.getChannelData(0);
-      const original = first[0];
-      first[0] = original + 100;
-      const third = buf.getChannelData(0);
+      const ctx = new OfflineAudioContext(1, 64, 44100);
+      const buf = ctx.createBuffer(1, 64, 44100);
+      buf.getChannelData(0).fill(0.5);
+      const copied = new Float32Array(buf.length);
+      buf.copyFromChannel(copied, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      const rendered = await ctx.startRendering();
       return {
-        distinct: first !== second,
-        isolated: second[0] === third[0],
-        unchangedByWrite: third[0] !== original + 100
+        copied: copied[0],
+        rendered: rendered.getChannelData(0)[0]
       };
     });
-    check('getChannelData returns an isolated copy', !!(copyProbe.distinct && copyProbe.isolated),
-      JSON.stringify(copyProbe));
-    check('audio writes do not modify the internal playback buffer',
-      !!copyProbe.unchangedByWrite, JSON.stringify(copyProbe));
+    check('getChannelData writes reach copyFromChannel',
+      Math.abs(copyProbe.copied - 0.5) < 1e-4, JSON.stringify(copyProbe));
+    check('getChannelData writes reach offline rendering',
+      Math.abs(copyProbe.rendered - 0.5) < 1e-4, JSON.stringify(copyProbe));
   }
 
   const cleanGl = await cleanPage.evaluate(webglProbe);

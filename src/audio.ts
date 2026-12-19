@@ -3,11 +3,11 @@
 // MAIN world, document_start. Only fingerprint readback paths are patched:
 // AudioBuffer.getChannelData, AudioBuffer.copyFromChannel and the four
 // AnalyserNode data methods. Rendering, sampleRate and playback graphs stay
-// native; the internal AudioBuffer samples are never modified.
+// native; protection itself does not write noise into internal samples.
 //
-// getChannelData returns a new Float32Array. This is required so noise is not
-// persisted into the buffer used for playback, but it also means writes made
-// through the returned array do not reach the AudioBuffer.
+// getChannelData returns a writable view backed by the native channel array.
+// Reads return noised values, while writes reach the AudioBuffer so playback
+// and copyFromChannel observe the same samples.
 //
 // Noise is a pure function of the 32-byte site key, the sample/bin index and
 // the channel: ~1e-6 for float arrays, +/-1 for byte arrays. No host PRNG.
@@ -43,7 +43,7 @@ function install(options: PatchOptions): void {
   const G: any = (options && options.realm) || globalThis;
   const key = deriveKey(options);
 
-  patchAudioBuffer(G.AudioBuffer, key, G);
+  patchAudioBuffer(G.AudioBuffer, key);
   patchAnalyser(G.AnalyserNode, key);
 }
 
@@ -137,18 +137,21 @@ function stepFloat32(v: number, up: boolean): number {
   return FLOAT_VIEW[0];
 }
 
+function perturbedFloat(v: number, i: number, key: AudioKey, channel: number, domain: number, base: number): number {
+  if (!Number.isFinite(v)) return v;
+  const frac = hashAt(key, base + i, channel, domain) / 4294967296;
+  const next = v + (frac - 0.5) * 2e-6;
+  if (next !== v) return next;
+  const alt = stepFloat32(v, frac >= 0.5);
+  return Number.isFinite(alt) && alt !== v ? alt : v;
+}
+
 function perturbFloat(data: any, i: number, key: AudioKey, channel: number, domain: number, base: number): boolean {
   const v = data[i];
-  if (!Number.isFinite(v)) return false;
-  const frac = hashAt(key, base + i, channel, domain) / 4294967296;
-  data[i] = v + (frac - 0.5) * 2e-6;
-  if (data[i] !== v) return true;
-  const alt = stepFloat32(v, frac >= 0.5);
-  if (Number.isFinite(alt) && alt !== v) {
-    data[i] = alt;
-    return true;
-  }
-  return false;
+  const next = perturbedFloat(v, i, key, channel, domain, base);
+  if (next === v) return false;
+  data[i] = next;
+  return true;
 }
 
 function perturbByte(data: any, i: number, key: AudioKey, channel: number, domain: number, base: number): boolean {
@@ -218,7 +221,7 @@ function noiseByte(
 // AudioBuffer
 // ---------------------------------------------------------------------------
 
-function patchAudioBuffer(Ctor: any, key: AudioKey, G: any): void {
+function patchAudioBuffer(Ctor: any, key: AudioKey): void {
   try {
     const proto = Ctor && Ctor.prototype;
     if (!proto) return;
@@ -229,11 +232,75 @@ function patchAudioBuffer(Ctor: any, key: AudioKey, G: any): void {
         apply(t, th, a) {
           const source: any = Reflect.apply(t, th, a);
           try {
-            if (source && typeof source.length === 'number') {
-              const copy = new G.Float32Array(source.length);
-              copy.set(source);
-              noiseFloat(copy, copy.length, toInt(a[0]), DOMAIN_BUFFER, key, 0);
-              return copy;
+            if (source && typeof source.length === 'number' && source.length > 0) {
+              const length = source.length;
+              const channel = toInt(a[0]);
+              const shadow = new Float32Array(length);
+              const indexed = /^(0|[1-9]\d*)$/;
+              const mutators = new Set(['fill', 'set', 'copyWithin', 'reverse', 'sort']);
+              let isNoised = (i: number): boolean => false;
+              function buildLookup(): (i: number) => boolean {
+                let sparseFinite = false;
+                forEachSparse(length, key, (i) => {
+                  if (Number.isFinite(source[i])) sparseFinite = true;
+                });
+                if (sparseFinite) {
+                  if (length < 64) {
+                    const only = key.phase % length;
+                    return (i: number) => i === only;
+                  }
+                  return (i: number) => i >= key.phase && (i - key.phase) % 64 === 0;
+                }
+                let firstFinite = -1;
+                for (let i = 0; i < length; i++) {
+                  if (Number.isFinite(source[i])) {
+                    firstFinite = i;
+                    break;
+                  }
+                }
+                return (i: number) => i === firstFinite;
+              }
+              function refreshShadow(): void {
+                shadow.set(source);
+                noiseFloat(shadow, length, channel, DOMAIN_BUFFER, key, 0);
+                isNoised = buildLookup();
+              }
+              refreshShadow();
+              let proxy: any;
+              proxy = new Proxy(shadow, {
+                get(target: any, prop: string | symbol) {
+                  if (typeof prop === 'string') {
+                    if (indexed.test(prop)) {
+                      const i = Number(prop);
+                      if (i < length) return target[i];
+                    }
+                    if (mutators.has(prop)) {
+                      return (...args: any[]) => {
+                        const result = Reflect.apply(source[prop], source, args);
+                        refreshShadow();
+                        return result === source ? proxy : result;
+                      };
+                    }
+                  }
+                  const value = Reflect.get(target, prop, target);
+                  return typeof value === 'function' && prop !== 'constructor'
+                    ? value.bind(target) : value;
+                },
+                set(target: any, prop: string | symbol, value: any) {
+                  if (typeof prop === 'string' && indexed.test(prop)) {
+                    const i = Number(prop);
+                    if (i < length) {
+                      const ok = Reflect.set(source, prop, value, source);
+                      const raw = source[i];
+                      target[i] = isNoised(i)
+                        ? perturbedFloat(raw, i, key, channel, DOMAIN_BUFFER, 0) : raw;
+                      return ok;
+                    }
+                  }
+                  return Reflect.set(target, prop, value, target);
+                }
+              });
+              return proxy;
             }
           } catch (e) {}
           return source;

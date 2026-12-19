@@ -16,7 +16,7 @@
 | 功能 | 油猴版行为 |
 | --- | --- |
 | Canvas 2D / OffscreenCanvas | 每个画布独立生成参数，重复读回稳定，PNG 导出与同一画布读取结果一致。透明或极小画布的结果可能重复。 |
-| Audio | 处理 AudioBuffer 和 AnalyserNode 的读取结果。`getChannelData()` 返回副本，写入该副本不会更新原始播放缓冲区。 |
+| Audio | 处理 AudioBuffer 和 AnalyserNode 的读取结果。`getChannelData()` 返回加噪可写视图，页面写入会更新原始播放缓冲区；保护本身不写入噪声。 |
 | GPU（WebGL / WebGPU） | 同品牌、同平台、同纹理上限的候选型号内替换 WebGL vendor / renderer，并让 WebGPU `adapter.info` 与 `requestAdapterInfo()` 返回同一型号的供应商、架构、设备与描述；缺少候选时保留原值。不同站点可选中同一型号。 |
 | 字体 | 统一 `measureText`、`document.fonts.check()`、本地字体枚举结果。实际文字绘制及 DOM 宽度测量保持原样。 |
 | 出口 IP 环境 | 顶层页面通过 `GM_xmlhttpRequest` 查询 `https://ipwho.is/`，省略凭据与 Referer，超时 8 秒；结果写入油猴存储，6 小时有效。页面加载时在配置缺失、已过期或上次失败时刷新，失败重试有 10 分钟冷却；查询失败保留上一份有效配置并标记已过期。查询结果在下次页面加载生效。 |
