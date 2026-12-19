@@ -4185,6 +4185,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     return host || FALLBACK_SITE_ID;
   }
+  function getTopLevelHostId(win) {
+    const target = win || (typeof window !== "undefined" ? window : globalThis);
+    return topLevelHost(target) || FALLBACK_SITE_ID;
+  }
   function getTopLevelSiteId(win) {
     const target = win || (typeof window !== "undefined" ? window : globalThis);
     return siteIdFromHost(topLevelHost(target));
@@ -4842,9 +4846,10 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   // src/inject.ts
   function install7(G, features, sessionKey, storedProfile) {
     const siteId = getTopLevelSiteId(G);
+    const hostId = getTopLevelHostId(G);
     const uaPreset = features.uaPreset;
     const platform = presetPlatform(uaPreset) || detectPlatform(G);
-    const keys = deriveSiteKeys(sessionKey, siteId);
+    const keys = deriveSiteKeys(sessionKey, hostId);
     const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
     let isSubframe = false;
     try {
@@ -4852,16 +4857,16 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     } catch (e) {
       isSubframe = true;
     }
-    if (siteId === "page" && isSubframe) return;
+    if (hostId === "page" && isSubframe) return;
     const REALM_MARK = Symbol.for("__fp_guard_realm__");
     function installRealm(realm) {
       if (!realm) return;
       try {
-        if (realm[REALM_MARK] === siteId) return;
+        if (realm[REALM_MARK] === hostId) return;
       } catch (e) {
       }
       const diag = features.canvas && features.diag ? createDiagState(siteId) : null;
-      const base = { siteId, platform, realm, diag };
+      const base = { siteId: hostId, platform, realm, diag };
       if (features.canvas) {
         try {
           installCanvasProtection({ ...base, seed: keys.canvas });
@@ -4960,7 +4965,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       }
       try {
         Object.defineProperty(realm, REALM_MARK, {
-          value: siteId,
+          value: hostId,
           configurable: true
         });
       } catch (e) {
