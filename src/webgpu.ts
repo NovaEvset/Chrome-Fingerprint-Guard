@@ -9,7 +9,6 @@ import {
 import type { PatchOptions } from './types';
 
 const installedRealms = new WeakSet<object>();
-const adapterProxies = new WeakMap<object, any>();
 const infoProxies = new WeakMap<object, any>();
 
 function wrapInfo(nativeInfo: any, profile: GpuProfile, G: any): any {
@@ -54,41 +53,6 @@ function wrapInfo(nativeInfo: any, profile: GpuProfile, G: any): any {
   return proxy;
 }
 
-function wrapAdapter(nativeAdapter: any, nativeInfo: any, profile: GpuProfile, G: any): any {
-  const cached = adapterProxies.get(nativeAdapter);
-  if (cached) return cached;
-  const spoofInfo = wrapInfo(nativeInfo, profile, G);
-  const methods = new Map<PropertyKey, Function>();
-  const proxy = new Proxy(nativeAdapter, {
-    get(target, prop) {
-      if (prop === 'info') return spoofInfo;
-      if (prop === 'requestAdapterInfo') {
-        if (typeof target.requestAdapterInfo !== 'function') return undefined;
-        return () => Promise.resolve(spoofInfo);
-      }
-      const value = Reflect.get(target, prop, target);
-      if (typeof value === 'function') {
-        let bound = methods.get(prop);
-        if (!bound) {
-          bound = value.bind(target);
-          methods.set(prop, bound);
-        }
-        return bound;
-      }
-      return value;
-    },
-    set(target, prop, value) {
-      return Reflect.set(target, prop, value, target);
-    },
-    has(target, prop) {
-      if (prop === 'info' || prop === 'requestAdapterInfo') return true;
-      return Reflect.has(target, prop);
-    }
-  });
-  adapterProxies.set(nativeAdapter, proxy);
-  return proxy;
-}
-
 function ensureProfile(G: any, adapter: any, nativeInfo: any): GpuProfile | null {
   const current = currentGpuProfile();
   if (current) return current;
@@ -103,17 +67,11 @@ function ensureProfile(G: any, adapter: any, nativeInfo: any): GpuProfile | null
   return fromGpu ? gpuProfileFor(fromGpu) : null;
 }
 
-async function wrapResolvedAdapter(nativeAdapter: any, G: any): Promise<any> {
-  if (!nativeAdapter || typeof nativeAdapter !== 'object') return nativeAdapter;
-  if (adapterProxies.has(nativeAdapter)) return adapterProxies.get(nativeAdapter);
-  let nativeInfo: any = null;
-  try { nativeInfo = nativeAdapter.info; } catch (e) {}
-  if (!nativeInfo && typeof nativeAdapter.requestAdapterInfo === 'function') {
-    try { nativeInfo = await nativeAdapter.requestAdapterInfo(); } catch (e) {}
-  }
-  const profile = ensureProfile(G, nativeAdapter, nativeInfo);
-  if (!profile) return nativeAdapter;
-  return wrapAdapter(nativeAdapter, nativeInfo, profile, G);
+function spoofAdapterInfo(adapter: any, nativeInfo: any, G: any): any {
+  if (!nativeInfo || typeof nativeInfo !== 'object') return nativeInfo;
+  const profile = ensureProfile(G, adapter, nativeInfo);
+  if (!profile) return nativeInfo;
+  return wrapInfo(nativeInfo, profile, G);
 }
 
 export function installWebGPUProtection(options: PatchOptions): void {
@@ -124,15 +82,29 @@ export function installWebGPUProtection(options: PatchOptions): void {
     if (installedRealms.has(realm)) return;
     const G: any = realm;
     const gpuProto = G.GPU && G.GPU.prototype;
-    if (!gpuProto || typeof gpuProto.requestAdapter !== 'function') return;
+    const adapterProto = G.GPUAdapter && G.GPUAdapter.prototype;
+    if (!gpuProto || typeof gpuProto.requestAdapter !== 'function' || !adapterProto) return;
+    const infoDesc = Object.getOwnPropertyDescriptor(adapterProto, 'info');
+    if (!infoDesc || typeof infoDesc.get !== 'function' || infoDesc.configurable === false) return;
     installedRealms.add(realm);
-    const nativeRequest = gpuProto.requestAdapter;
-    gpuProto.requestAdapter = new Proxy(nativeRequest, {
-      apply(target, thisArg, args) {
-        const result: any = Reflect.apply(target, thisArg, args);
-        if (!result || typeof result.then !== 'function') return result;
-        return result.then((adapter: any) => wrapResolvedAdapter(adapter, G));
-      }
+    const nativeGetInfo = infoDesc.get;
+    Object.defineProperty(adapterProto, 'info', {
+      ...infoDesc,
+      get: new Proxy(nativeGetInfo, {
+        apply(target, thisArg, args) {
+          const nativeInfo = Reflect.apply(target, thisArg, args);
+          return spoofAdapterInfo(thisArg, nativeInfo, G);
+        }
+      })
     });
+    const nativeRequestInfo = adapterProto.requestAdapterInfo;
+    if (typeof nativeRequestInfo === 'function') {
+      adapterProto.requestAdapterInfo = new Proxy(nativeRequestInfo, {
+        apply(target, thisArg, args) {
+          return Promise.resolve(Reflect.apply(target, thisArg, args))
+            .then((nativeInfo: any) => spoofAdapterInfo(thisArg, nativeInfo, G));
+        }
+      });
+    }
   } catch (e) {}
 }
