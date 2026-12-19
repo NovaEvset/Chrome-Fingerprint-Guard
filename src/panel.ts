@@ -202,10 +202,19 @@ export function registerPanel(active: Settings, id: string, warning: string,
     refreshButton.onclick = event => {
       if (!event.isTrusted) return;
       refreshButton.disabled = true;
-      refreshProfile().then(() => {
+      refreshProfile().then((state) => {
         refreshButton.disabled = false;
         update();
-        hint.textContent = '出口 IP 已刷新，刷新页面后生效。';
+        if (state.status === 'ok') {
+          hint.textContent = '出口 IP 已刷新，刷新页面后生效。';
+        } else {
+          const reason = state.error ? '：' + state.error + '；' : '。';
+          hint.textContent = state.status === 'stale'
+            ? '出口 IP 刷新失败' + reason + '继续使用上一份配置。'
+            : state.status === 'error'
+              ? '出口 IP 刷新失败' + reason + '暂未应用伪装。'
+              : '出口 IP 环境已关闭。';
+        }
       }).catch((error: any) => {
         refreshButton.disabled = false;
         hint.textContent = '出口 IP 刷新失败：' + String((error && error.message) || error);
