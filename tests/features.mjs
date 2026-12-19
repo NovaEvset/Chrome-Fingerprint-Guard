@@ -197,6 +197,12 @@ function speechConsistentOk(speech, locale) {
     JSON.stringify(v) === JSON.stringify(speech.frame);
 }
 
+function speechLanguagesSync(speech, languages) {
+  const primary = String((languages && languages[0]) || '').split('-')[0].toLowerCase();
+  return !!speech && !!primary && speech.voices.length > 0 &&
+    speech.voices.every((voice) => String(voice.lang || '').split('-')[0].toLowerCase() === primary);
+}
+
 function probeBlobWorker(target, workerOptions) {
   return target.evaluate((options) => new Promise((resolve) => {
     const code = `const value = {
@@ -362,6 +368,11 @@ try {
     state.timeZone === 'Asia/Tokyo' && state.language === 'ja-JP' &&
     state.languages.join(',') === 'ja-JP,ja' && state.offset === -540,
     JSON.stringify(state));
+  const storedSpeech = await probeSpeech(page);
+  check('stored profile syncs speech synthesis language',
+    speechConsistentOk(storedSpeech, 'ja-JP') &&
+    speechLanguagesSync(storedSpeech, state.languages),
+    JSON.stringify(storedSpeech));
 
   const geo = await page.evaluate(() => new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
@@ -549,7 +560,8 @@ try {
     JSON.stringify(languageOnlyWorker));
   const languageOnlySpeech = await probeSpeech(page);
   check('language-only mode spoofs speech synthesis voices',
-    speechConsistentOk(languageOnlySpeech, 'ja-JP'),
+    speechConsistentOk(languageOnlySpeech, 'ja-JP') &&
+    speechLanguagesSync(languageOnlySpeech, languageOnly.languages),
     JSON.stringify(languageOnlySpeech));
 
   await page.evaluate(() => menu.open());
@@ -585,6 +597,7 @@ try {
   const macSpeech = await probeSpeech(page);
   check('speech synthesis voices follow the macOS UA preset',
     speechConsistentOk(macSpeech, 'ja-JP') &&
+    speechLanguagesSync(macSpeech, macState.languages) &&
     macSpeech.voices.length === 2 &&
     macSpeech.voices[0].name === 'Kyoko' && macSpeech.voices[0].localService === true &&
     macSpeech.voices[1].name === 'Otoya' && macSpeech.voices[1].localService === true,
@@ -668,6 +681,7 @@ try {
   const nyNames = nySpeech.voices.map((voice) => voice.name).slice(1).sort();
   check('speech synthesis follows the refreshed locale and platform',
     speechConsistentOk(nySpeech, 'en-US') &&
+    speechLanguagesSync(nySpeech, nyState.languages) &&
     nySpeech.voices.length === 3 && nySpeech.voices[0].name === 'Samantha' &&
     nyNames.join(',') === 'Alex,Ava' &&
     nySpeech.voices.every((voice) => voice.localService === true),
