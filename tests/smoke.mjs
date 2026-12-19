@@ -238,17 +238,27 @@ async function main() {
       const native = await cleanPage.evaluate(canvasSequence, opts);
       const guarded = await pageA.evaluate(canvasSequence, opts);
       const label = `${offscreen ? 'OffscreenCanvas' : 'Canvas'} ${pattern}`;
-      console.log(label, 'adjacent repeats / 31: native', native.repeats,
+      console.log(label, 'fresh repeats / 31: native', native.repeats,
         'protected', guarded.repeats, 'same-object mismatches', guarded.unstable);
-      check(`${label}: independent objects and stable reads`,
-        native.repeats === 31 && !native.unstable && !guarded.repeats &&
-        !guarded.unstable && !guarded.invalid, JSON.stringify({ native, guarded }));
+      check(`${label}: fresh canvases match and reads stay stable`,
+        native.repeats === 31 && guarded.repeats === 31 && !native.unstable &&
+        !guarded.unstable && !guarded.invalid &&
+        (pattern === 'text' || guarded.changed === opts.count),
+        JSON.stringify({ native, guarded }));
     }
   }
+  const canvasASub = await pageASub.evaluate(canvasProbe);
+  const canvasB = await pageB.evaluate(canvasProbe);
+  check('same eTLD+1 subdomain shares canvas noise',
+    canvasASub.hash === canvasA.hash,
+    canvasASub.hash + ' vs ' + canvasA.hash);
+  check('different eTLD+1 uses different canvas noise',
+    canvasB.hash !== canvasA.hash,
+    canvasB.hash + ' vs ' + canvasA.hash);
   for (const page of [pageASub, pageB]) {
     const seq = await page.evaluate(canvasSequence);
-    check(`independent canvases on ${new URL(page.url()).hostname}`,
-      seq.repeats === 0 && seq.unstable === 0, JSON.stringify(seq));
+    check(`fresh canvases are stable on ${new URL(page.url()).hostname}`,
+      seq.repeats === 1 && seq.unstable === 0, JSON.stringify(seq));
   }
 
   const decodedA = await decodeDataURL(cleanPage, canvasA.url);
@@ -358,7 +368,7 @@ async function main() {
 
   await pageA.reload({ waitUntil: 'load' });
   const canvasReload = await pageA.evaluate(canvasProbe);
-  check('reload creates an independent canvas', canvasReload.hash !== canvasA.hash,
+  check('same site reload keeps canvas stable', canvasReload.hash === canvasA.hash,
     canvasReload.hash + ' vs ' + canvasA.hash);
 
   const framePage = await newPage(diagContext, siteA);
@@ -366,8 +376,8 @@ async function main() {
   const third = await frameSequence(framePage, frameUrl);
   const sandbox = await framePage.evaluate(canvasSequence, { sandbox: true });
   for (const [name, seq] of Object.entries({ third, sandbox })) {
-    check(`${name} iframe inherits the top site with independent canvases`,
-      topSite === 'example.test' && seq.siteId === topSite && !seq.repeats && !seq.unstable,
+    check(`${name} iframe inherits the top site with stable canvases`,
+      topSite === 'example.test' && seq.siteId === topSite && seq.repeats === 1 && !seq.unstable,
       JSON.stringify({ topSite, seq }));
   }
   await framePage.close();

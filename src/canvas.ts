@@ -5,12 +5,12 @@
 // HTMLCanvasElement toDataURL / toBlob and OffscreenCanvas convertToBlob.
 // WebGL rendering and readPixels stay native.
 //
-// Each canvas derives a key from the site seed and a random nonce. Reads and
-// lossless exports reuse that key for the lifetime of the source canvas.
+// Each site derives one key from the session and site seed. All canvases and
+// exports for that site reuse the key, so reloads stay stable while different
+// sites and browser sessions receive different noise.
 // Opaque 8-bit pixels receive sparse +/-1 on RGB. Semi-transparent pixels use
 // representable premultiplied values. Alpha remains unchanged.
 
-import { hmacSha256 } from './crypto';
 import type { PatchOptions } from './types';
 
 const DOMAIN_NOISE = 0x434e5653; // "CNVS"
@@ -51,25 +51,7 @@ export function installCanvasProtection(options: PatchOptions): void {
 function install(options: PatchOptions): void {
   const G: any = (options && options.realm) || globalThis;
   const fallback = deriveKey(options);
-  const keys = new WeakMap<object, CanvasKey>();
-  let randomBytes: ((buffer: Uint8Array) => Uint8Array) | undefined;
-  try { randomBytes = G.crypto.getRandomValues.bind(G.crypto); } catch (e) {}
-
-  function keyFor(canvas: object): CanvasKey {
-    const cached = keys.get(canvas);
-    if (cached) return cached;
-    let key = fallback;
-    if (randomBytes) {
-      try {
-        const nonce = randomBytes(new Uint8Array(16));
-        key = deriveKey({ ...options, seed: hmacSha256(options.seed, nonce) });
-      } catch (e) {
-        // Cache the site key even if the random source fails temporarily.
-      }
-    }
-    keys.set(canvas, key);
-    return key;
-  }
+  const keyFor = (): CanvasKey => fallback;
 
   const diag = (options && options.diag) || null;
   const contexts = new WeakMap<object, any>();
@@ -109,10 +91,7 @@ function install(options: PatchOptions): void {
   const prepare: PrepareExport = (canvas, offscreen) => {
     const ctx = contexts.get(canvas);
     if (!ctx) return null;
-    return prepareExport(canvas, ctx, offscreen, G, (copy) => {
-      // The temporary canvas represents the source, even on export-first reads.
-      keys.set(copy, keyFor(canvas));
-    });
+    return prepareExport(canvas, ctx, offscreen, G);
   };
 
   const htmlToBlob =
@@ -588,8 +567,7 @@ function prepareExport(
   canvas: any,
   ctx: any,
   offscreenCopy: boolean,
-  G: any,
-  bindSource: (copy: object) => void
+  G: any
 ): ExportPlan | null {
   const w = canvas.width | 0;
   const h = canvas.height | 0;
@@ -602,7 +580,6 @@ function prepareExport(
 
   const copy = makeCopy(canvas, attrs, offscreenCopy, G);
   if (!copy) return null;
-  bindSource(copy.canvas);
   if (!paintNoisedCopy(copy.ctx, canvas, w, h, attrs)) return null;
   return { copy: copy.canvas };
 }

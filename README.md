@@ -15,7 +15,7 @@
 
 | 功能 | 油猴版行为 |
 | --- | --- |
-| Canvas 2D / OffscreenCanvas | 每个画布独立生成参数，重复读回稳定，PNG 导出与同一画布读取结果一致。透明或极小画布的结果可能重复。 |
+| Canvas 2D / OffscreenCanvas | 同一站点共用由会话与站点密钥派生的扰动，刷新后相同内容输出一致；切换站点或会话周期变化。同一画布重复读回与 PNG 导出结果一致；透明或极小画布的结果可能重复。 |
 | Audio | 处理 AudioBuffer 和 AnalyserNode 的读取结果。`getChannelData()` 返回加噪可写视图，页面写入会更新原始播放缓冲区；保护本身不写入噪声。 |
 | GPU（WebGL / WebGPU） | 同品牌、同平台、同纹理上限的候选型号内替换 WebGL vendor / renderer，并让 WebGPU `adapter.info` 与 `requestAdapterInfo()` 返回同一型号的供应商、架构、设备与描述；缺少候选时保留原值。不同站点可选中同一型号。 |
 | 字体 | 统一 `measureText`、`document.fonts.check()`、本地字体枚举结果。实际文字绘制及 DOM 宽度测量保持原样。 |

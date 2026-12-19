@@ -391,298 +391,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
-  // src/crypto.ts
-  var SHA256_IV = new Uint32Array([
-    1779033703,
-    3144134277,
-    1013904242,
-    2773480762,
-    1359893119,
-    2600822924,
-    528734635,
-    1541459225
-  ]);
-  var SHA256_K = new Uint32Array([
-    1116352408,
-    1899447441,
-    3049323471,
-    3921009573,
-    961987163,
-    1508970993,
-    2453635748,
-    2870763221,
-    3624381080,
-    310598401,
-    607225278,
-    1426881987,
-    1925078388,
-    2162078206,
-    2614888103,
-    3248222580,
-    3835390401,
-    4022224774,
-    264347078,
-    604807628,
-    770255983,
-    1249150122,
-    1555081692,
-    1996064986,
-    2554220882,
-    2821834349,
-    2952996808,
-    3210313671,
-    3336571891,
-    3584528711,
-    113926993,
-    338241895,
-    666307205,
-    773529912,
-    1294757372,
-    1396182291,
-    1695183700,
-    1986661051,
-    2177026350,
-    2456956037,
-    2730485921,
-    2820302411,
-    3259730800,
-    3345764771,
-    3516065817,
-    3600352804,
-    4094571909,
-    275423344,
-    430227734,
-    506948616,
-    659060556,
-    883997877,
-    958139571,
-    1322822218,
-    1537002063,
-    1747873779,
-    1955562222,
-    2024104815,
-    2227730452,
-    2361852424,
-    2428436474,
-    2756734187,
-    3204031479,
-    3329325298
-  ]);
-  var SHA256_LEN = 32;
-  var HMAC_BLOCK = 64;
-  var NativeTextEncoderCtor = typeof TextEncoder === "function" ? TextEncoder : null;
-  var nativeTextEncoder = NativeTextEncoderCtor ? new NativeTextEncoderCtor() : null;
-  function encodeUtf8Fallback(str) {
-    const out = [];
-    for (let i = 0; i < str.length; i++) {
-      let code = str.charCodeAt(i);
-      if (code >= 55296 && code <= 56319) {
-        const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
-        if (next >= 56320 && next <= 57343) {
-          code = 65536 + (code - 55296 << 10) + (next - 56320);
-          i++;
-        } else {
-          code = 65533;
-        }
-      } else if (code >= 56320 && code <= 57343) {
-        code = 65533;
-      }
-      if (code < 128) {
-        out.push(code);
-      } else if (code < 2048) {
-        out.push(192 | code >> 6, 128 | code & 63);
-      } else if (code < 65536) {
-        out.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
-      } else {
-        out.push(
-          240 | code >> 18,
-          128 | code >> 12 & 63,
-          128 | code >> 6 & 63,
-          128 | code & 63
-        );
-      }
-    }
-    return Uint8Array.from(out);
-  }
-  function toBytes(value) {
-    if (typeof value === "string") {
-      return nativeTextEncoder ? nativeTextEncoder.encode(value) : encodeUtf8Fallback(value);
-    }
-    if (value instanceof Uint8Array) return value;
-    return new Uint8Array(value);
-  }
-  function rotr(x, n) {
-    return x >>> n | x << 32 - n;
-  }
-  function sha256(data) {
-    const input = toBytes(data);
-    const len = input.length;
-    const paddedLen = Math.ceil((len + 9) / 64) * 64;
-    const padded = new Uint8Array(paddedLen);
-    padded.set(input);
-    padded[len] = 128;
-    const bitsHi = Math.floor(len / 536870912);
-    const bitsLo = len << 3 >>> 0;
-    padded[paddedLen - 8] = bitsHi >>> 24 & 255;
-    padded[paddedLen - 7] = bitsHi >>> 16 & 255;
-    padded[paddedLen - 6] = bitsHi >>> 8 & 255;
-    padded[paddedLen - 5] = bitsHi & 255;
-    padded[paddedLen - 4] = bitsLo >>> 24 & 255;
-    padded[paddedLen - 3] = bitsLo >>> 16 & 255;
-    padded[paddedLen - 2] = bitsLo >>> 8 & 255;
-    padded[paddedLen - 1] = bitsLo & 255;
-    const H = new Uint32Array(SHA256_IV);
-    const W = new Uint32Array(64);
-    for (let off = 0; off < paddedLen; off += 64) {
-      for (let i = 0; i < 16; i++) {
-        const p = off + i * 4;
-        W[i] = (padded[p] << 24 | padded[p + 1] << 16 | padded[p + 2] << 8 | padded[p + 3]) >>> 0;
-      }
-      for (let i = 16; i < 64; i++) {
-        const w15 = W[i - 15];
-        const w2 = W[i - 2];
-        const s0 = (rotr(w15, 7) ^ rotr(w15, 18) ^ w15 >>> 3) >>> 0;
-        const s1 = (rotr(w2, 17) ^ rotr(w2, 19) ^ w2 >>> 10) >>> 0;
-        W[i] = W[i - 16] + s0 + W[i - 7] + s1 >>> 0;
-      }
-      let a = H[0];
-      let b = H[1];
-      let c = H[2];
-      let d = H[3];
-      let e = H[4];
-      let f = H[5];
-      let g = H[6];
-      let h = H[7];
-      for (let i = 0; i < 64; i++) {
-        const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
-        const ch = (e & f ^ ~e & g) >>> 0;
-        const t1 = h + S1 + ch + SHA256_K[i] + W[i] >>> 0;
-        const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
-        const maj = (a & b ^ a & c ^ b & c) >>> 0;
-        const t2 = S0 + maj >>> 0;
-        h = g;
-        g = f;
-        f = e;
-        e = d + t1 >>> 0;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2 >>> 0;
-      }
-      H[0] = H[0] + a >>> 0;
-      H[1] = H[1] + b >>> 0;
-      H[2] = H[2] + c >>> 0;
-      H[3] = H[3] + d >>> 0;
-      H[4] = H[4] + e >>> 0;
-      H[5] = H[5] + f >>> 0;
-      H[6] = H[6] + g >>> 0;
-      H[7] = H[7] + h >>> 0;
-    }
-    const out = new Uint8Array(SHA256_LEN);
-    for (let i = 0; i < 8; i++) {
-      out[i * 4] = H[i] >>> 24 & 255;
-      out[i * 4 + 1] = H[i] >>> 16 & 255;
-      out[i * 4 + 2] = H[i] >>> 8 & 255;
-      out[i * 4 + 3] = H[i] & 255;
-    }
-    return out;
-  }
-  function hmacSha256(key, data) {
-    let k = toBytes(key);
-    if (k.length > HMAC_BLOCK) k = sha256(k);
-    const ipad = new Uint8Array(HMAC_BLOCK);
-    const opad = new Uint8Array(HMAC_BLOCK);
-    ipad.fill(54);
-    opad.fill(92);
-    for (let i = 0; i < k.length; i++) {
-      ipad[i] ^= k[i];
-      opad[i] ^= k[i];
-    }
-    const inner = sha256(concatBytes(ipad, toBytes(data)));
-    return sha256(concatBytes(opad, inner));
-  }
-  function hkdfSha256(ikm, salt, info, length = SHA256_LEN) {
-    if (!Number.isFinite(length) || length < 0) {
-      throw new RangeError("HKDF length must be a non-negative finite number");
-    }
-    const outLen = Math.floor(length);
-    const maxLen = 255 * SHA256_LEN;
-    if (outLen > maxLen) {
-      throw new RangeError("HKDF length exceeds 255 * HashLen");
-    }
-    const ikmBytes = toBytes(ikm);
-    const saltBytes = salt == null ? new Uint8Array(0) : toBytes(salt);
-    const infoBytes = info == null ? new Uint8Array(0) : toBytes(info);
-    const prk = hmacSha256(saltBytes, ikmBytes);
-    const out = new Uint8Array(outLen);
-    let previous = new Uint8Array(0);
-    let written = 0;
-    for (let counter = 1; written < outLen; counter++) {
-      const block = hmacSha256(
-        prk,
-        concatBytes(previous, infoBytes, new Uint8Array([counter]))
-      );
-      const take = Math.min(SHA256_LEN, outLen - written);
-      out.set(block.subarray(0, take), written);
-      written += take;
-      previous = block;
-    }
-    return out;
-  }
-  function hexToBytes(hex) {
-    let clean = hex;
-    if (clean.startsWith("0x") || clean.startsWith("0X")) clean = clean.slice(2);
-    clean = clean.replace(/\s+/g, "");
-    if (clean.length % 2 !== 0) {
-      throw new Error("Invalid hex string: odd number of digits");
-    }
-    const out = new Uint8Array(clean.length / 2);
-    for (let i = 0; i < out.length; i++) {
-      const hi = hexNibble(clean.charCodeAt(i * 2));
-      const lo = hexNibble(clean.charCodeAt(i * 2 + 1));
-      if (hi < 0 || lo < 0) {
-        throw new Error("Invalid hex string");
-      }
-      out[i] = hi << 4 | lo;
-    }
-    return out;
-  }
-  function hexNibble(code) {
-    if (code >= 48 && code <= 57) return code - 48;
-    if (code >= 65 && code <= 70) return code - 55;
-    if (code >= 97 && code <= 102) return code - 87;
-    return -1;
-  }
-  function bytesToHex(bytes) {
-    let out = "";
-    for (let i = 0; i < bytes.length; i++) {
-      const b = bytes[i];
-      out += (b < 16 ? "0" : "") + b.toString(16);
-    }
-    return out;
-  }
-  function concatBytes(...parts) {
-    let total = 0;
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      total += part instanceof Uint8Array ? part.length : new Uint8Array(part).length;
-    }
-    const out = new Uint8Array(total);
-    let offset = 0;
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const bytes = part instanceof Uint8Array ? part : new Uint8Array(part);
-      out.set(bytes, offset);
-      offset += bytes.length;
-    }
-    return out;
-  }
-  function readUint32BE(bytes, offset = 0) {
-    const start = Math.trunc(offset);
-    if (!(start >= 0) || start + 4 > bytes.length) return 0;
-    return (bytes[start] << 24 | bytes[start + 1] << 16 | bytes[start + 2] << 8 | bytes[start + 3]) >>> 0;
-  }
-
   // src/canvas.ts
   var DOMAIN_NOISE = 1129207379;
   var DOMAIN_MASK = 1296126795;
@@ -700,26 +408,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function install2(options2) {
     const G = options2 && options2.realm || globalThis;
     const fallback = deriveKey2(options2);
-    const keys = /* @__PURE__ */ new WeakMap();
-    let randomBytes;
-    try {
-      randomBytes = G.crypto.getRandomValues.bind(G.crypto);
-    } catch (e) {
-    }
-    function keyFor(canvas) {
-      const cached = keys.get(canvas);
-      if (cached) return cached;
-      let key = fallback;
-      if (randomBytes) {
-        try {
-          const nonce = randomBytes(new Uint8Array(16));
-          key = deriveKey2({ ...options2, seed: hmacSha256(options2.seed, nonce) });
-        } catch (e) {
-        }
-      }
-      keys.set(canvas, key);
-      return key;
-    }
+    const keyFor = () => fallback;
     const diag = options2 && options2.diag || null;
     const contexts = /* @__PURE__ */ new WeakMap();
     const kindOf = (value) => {
@@ -763,9 +452,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     const prepare = (canvas, offscreen) => {
       const ctx = contexts.get(canvas);
       if (!ctx) return null;
-      return prepareExport(canvas, ctx, offscreen, G, (copy) => {
-        keys.set(copy, keyFor(canvas));
-      });
+      return prepareExport(canvas, ctx, offscreen, G);
     };
     const htmlToBlob = G.HTMLCanvasElement && typeof G.HTMLCanvasElement.prototype.toBlob === "function" ? G.HTMLCanvasElement.prototype.toBlob : null;
     patchToDataURL(G.HTMLCanvasElement, prepare, count);
@@ -1161,7 +848,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       }
     });
   }
-  function prepareExport(canvas, ctx, offscreenCopy, G, bindSource) {
+  function prepareExport(canvas, ctx, offscreenCopy, G) {
     const w = canvas.width | 0;
     const h = canvas.height | 0;
     if (w <= 0 || h <= 0) return null;
@@ -1172,7 +859,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     const copy = makeCopy(canvas, attrs, offscreenCopy, G);
     if (!copy) return null;
-    bindSource(copy.canvas);
     if (!paintNoisedCopy(copy.ctx, canvas, w, h, attrs)) return null;
     return { copy: copy.canvas };
   }
@@ -1253,6 +939,298 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     if (!ctx) return null;
     return { canvas: copy, ctx };
+  }
+
+  // src/crypto.ts
+  var SHA256_IV = new Uint32Array([
+    1779033703,
+    3144134277,
+    1013904242,
+    2773480762,
+    1359893119,
+    2600822924,
+    528734635,
+    1541459225
+  ]);
+  var SHA256_K = new Uint32Array([
+    1116352408,
+    1899447441,
+    3049323471,
+    3921009573,
+    961987163,
+    1508970993,
+    2453635748,
+    2870763221,
+    3624381080,
+    310598401,
+    607225278,
+    1426881987,
+    1925078388,
+    2162078206,
+    2614888103,
+    3248222580,
+    3835390401,
+    4022224774,
+    264347078,
+    604807628,
+    770255983,
+    1249150122,
+    1555081692,
+    1996064986,
+    2554220882,
+    2821834349,
+    2952996808,
+    3210313671,
+    3336571891,
+    3584528711,
+    113926993,
+    338241895,
+    666307205,
+    773529912,
+    1294757372,
+    1396182291,
+    1695183700,
+    1986661051,
+    2177026350,
+    2456956037,
+    2730485921,
+    2820302411,
+    3259730800,
+    3345764771,
+    3516065817,
+    3600352804,
+    4094571909,
+    275423344,
+    430227734,
+    506948616,
+    659060556,
+    883997877,
+    958139571,
+    1322822218,
+    1537002063,
+    1747873779,
+    1955562222,
+    2024104815,
+    2227730452,
+    2361852424,
+    2428436474,
+    2756734187,
+    3204031479,
+    3329325298
+  ]);
+  var SHA256_LEN = 32;
+  var HMAC_BLOCK = 64;
+  var NativeTextEncoderCtor = typeof TextEncoder === "function" ? TextEncoder : null;
+  var nativeTextEncoder = NativeTextEncoderCtor ? new NativeTextEncoderCtor() : null;
+  function encodeUtf8Fallback(str) {
+    const out = [];
+    for (let i = 0; i < str.length; i++) {
+      let code = str.charCodeAt(i);
+      if (code >= 55296 && code <= 56319) {
+        const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+        if (next >= 56320 && next <= 57343) {
+          code = 65536 + (code - 55296 << 10) + (next - 56320);
+          i++;
+        } else {
+          code = 65533;
+        }
+      } else if (code >= 56320 && code <= 57343) {
+        code = 65533;
+      }
+      if (code < 128) {
+        out.push(code);
+      } else if (code < 2048) {
+        out.push(192 | code >> 6, 128 | code & 63);
+      } else if (code < 65536) {
+        out.push(224 | code >> 12, 128 | code >> 6 & 63, 128 | code & 63);
+      } else {
+        out.push(
+          240 | code >> 18,
+          128 | code >> 12 & 63,
+          128 | code >> 6 & 63,
+          128 | code & 63
+        );
+      }
+    }
+    return Uint8Array.from(out);
+  }
+  function toBytes(value) {
+    if (typeof value === "string") {
+      return nativeTextEncoder ? nativeTextEncoder.encode(value) : encodeUtf8Fallback(value);
+    }
+    if (value instanceof Uint8Array) return value;
+    return new Uint8Array(value);
+  }
+  function rotr(x, n) {
+    return x >>> n | x << 32 - n;
+  }
+  function sha256(data) {
+    const input = toBytes(data);
+    const len = input.length;
+    const paddedLen = Math.ceil((len + 9) / 64) * 64;
+    const padded = new Uint8Array(paddedLen);
+    padded.set(input);
+    padded[len] = 128;
+    const bitsHi = Math.floor(len / 536870912);
+    const bitsLo = len << 3 >>> 0;
+    padded[paddedLen - 8] = bitsHi >>> 24 & 255;
+    padded[paddedLen - 7] = bitsHi >>> 16 & 255;
+    padded[paddedLen - 6] = bitsHi >>> 8 & 255;
+    padded[paddedLen - 5] = bitsHi & 255;
+    padded[paddedLen - 4] = bitsLo >>> 24 & 255;
+    padded[paddedLen - 3] = bitsLo >>> 16 & 255;
+    padded[paddedLen - 2] = bitsLo >>> 8 & 255;
+    padded[paddedLen - 1] = bitsLo & 255;
+    const H = new Uint32Array(SHA256_IV);
+    const W = new Uint32Array(64);
+    for (let off = 0; off < paddedLen; off += 64) {
+      for (let i = 0; i < 16; i++) {
+        const p = off + i * 4;
+        W[i] = (padded[p] << 24 | padded[p + 1] << 16 | padded[p + 2] << 8 | padded[p + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i++) {
+        const w15 = W[i - 15];
+        const w2 = W[i - 2];
+        const s0 = (rotr(w15, 7) ^ rotr(w15, 18) ^ w15 >>> 3) >>> 0;
+        const s1 = (rotr(w2, 17) ^ rotr(w2, 19) ^ w2 >>> 10) >>> 0;
+        W[i] = W[i - 16] + s0 + W[i - 7] + s1 >>> 0;
+      }
+      let a = H[0];
+      let b = H[1];
+      let c = H[2];
+      let d = H[3];
+      let e = H[4];
+      let f = H[5];
+      let g = H[6];
+      let h = H[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+        const ch = (e & f ^ ~e & g) >>> 0;
+        const t1 = h + S1 + ch + SHA256_K[i] + W[i] >>> 0;
+        const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+        const maj = (a & b ^ a & c ^ b & c) >>> 0;
+        const t2 = S0 + maj >>> 0;
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1 >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2 >>> 0;
+      }
+      H[0] = H[0] + a >>> 0;
+      H[1] = H[1] + b >>> 0;
+      H[2] = H[2] + c >>> 0;
+      H[3] = H[3] + d >>> 0;
+      H[4] = H[4] + e >>> 0;
+      H[5] = H[5] + f >>> 0;
+      H[6] = H[6] + g >>> 0;
+      H[7] = H[7] + h >>> 0;
+    }
+    const out = new Uint8Array(SHA256_LEN);
+    for (let i = 0; i < 8; i++) {
+      out[i * 4] = H[i] >>> 24 & 255;
+      out[i * 4 + 1] = H[i] >>> 16 & 255;
+      out[i * 4 + 2] = H[i] >>> 8 & 255;
+      out[i * 4 + 3] = H[i] & 255;
+    }
+    return out;
+  }
+  function hmacSha256(key, data) {
+    let k = toBytes(key);
+    if (k.length > HMAC_BLOCK) k = sha256(k);
+    const ipad = new Uint8Array(HMAC_BLOCK);
+    const opad = new Uint8Array(HMAC_BLOCK);
+    ipad.fill(54);
+    opad.fill(92);
+    for (let i = 0; i < k.length; i++) {
+      ipad[i] ^= k[i];
+      opad[i] ^= k[i];
+    }
+    const inner = sha256(concatBytes(ipad, toBytes(data)));
+    return sha256(concatBytes(opad, inner));
+  }
+  function hkdfSha256(ikm, salt, info, length = SHA256_LEN) {
+    if (!Number.isFinite(length) || length < 0) {
+      throw new RangeError("HKDF length must be a non-negative finite number");
+    }
+    const outLen = Math.floor(length);
+    const maxLen = 255 * SHA256_LEN;
+    if (outLen > maxLen) {
+      throw new RangeError("HKDF length exceeds 255 * HashLen");
+    }
+    const ikmBytes = toBytes(ikm);
+    const saltBytes = salt == null ? new Uint8Array(0) : toBytes(salt);
+    const infoBytes = info == null ? new Uint8Array(0) : toBytes(info);
+    const prk = hmacSha256(saltBytes, ikmBytes);
+    const out = new Uint8Array(outLen);
+    let previous = new Uint8Array(0);
+    let written = 0;
+    for (let counter = 1; written < outLen; counter++) {
+      const block = hmacSha256(
+        prk,
+        concatBytes(previous, infoBytes, new Uint8Array([counter]))
+      );
+      const take = Math.min(SHA256_LEN, outLen - written);
+      out.set(block.subarray(0, take), written);
+      written += take;
+      previous = block;
+    }
+    return out;
+  }
+  function hexToBytes(hex) {
+    let clean = hex;
+    if (clean.startsWith("0x") || clean.startsWith("0X")) clean = clean.slice(2);
+    clean = clean.replace(/\s+/g, "");
+    if (clean.length % 2 !== 0) {
+      throw new Error("Invalid hex string: odd number of digits");
+    }
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i++) {
+      const hi = hexNibble(clean.charCodeAt(i * 2));
+      const lo = hexNibble(clean.charCodeAt(i * 2 + 1));
+      if (hi < 0 || lo < 0) {
+        throw new Error("Invalid hex string");
+      }
+      out[i] = hi << 4 | lo;
+    }
+    return out;
+  }
+  function hexNibble(code) {
+    if (code >= 48 && code <= 57) return code - 48;
+    if (code >= 65 && code <= 70) return code - 55;
+    if (code >= 97 && code <= 102) return code - 87;
+    return -1;
+  }
+  function bytesToHex(bytes) {
+    let out = "";
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i];
+      out += (b < 16 ? "0" : "") + b.toString(16);
+    }
+    return out;
+  }
+  function concatBytes(...parts) {
+    let total = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      total += part instanceof Uint8Array ? part.length : new Uint8Array(part).length;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const bytes = part instanceof Uint8Array ? part : new Uint8Array(part);
+      out.set(bytes, offset);
+      offset += bytes.length;
+    }
+    return out;
+  }
+  function readUint32BE(bytes, offset = 0) {
+    const start = Math.trunc(offset);
+    if (!(start >= 0) || start + 4 > bytes.length) return 0;
+    return (bytes[start] << 24 | bytes[start + 1] << 16 | bytes[start + 2] << 8 | bytes[start + 3]) >>> 0;
   }
 
   // src/fonts.ts
