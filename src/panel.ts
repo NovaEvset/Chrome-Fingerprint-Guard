@@ -66,7 +66,7 @@ function profileText(state: ProfileState): [string, string] {
     const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
     countryName = names.of(profile.country) || profile.country;
   } catch (e) {}
-  const updated = state.checkedAt ? new Date(state.checkedAt).toLocaleString('zh-CN') : '未知';
+  const updated = profile.updatedAt ? new Date(profile.updatedAt).toLocaleString('zh-CN') : '未知';
   const prefix = state.status === 'stale' ? '（已过期，继续使用）' : '';
   return [
     prefix + profile.ip + ' · ' + countryName + '（' + profile.country + '） · 时区 ' +
