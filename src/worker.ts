@@ -65,7 +65,7 @@ function install(G: any, profile: LocaleProfile | null, builtUA: BuiltUA | null)
 
   const prelude = buildPrelude(profile, builtUA);
   const blobUrls = new Map<string, any>();
-  const wrappersByOriginal = new Map<string, string[]>();
+  const wrappedUrls = new Map<string, string>();
 
   function isBlob(value: any): boolean {
     if (!value || typeof value !== 'object') return false;
@@ -110,12 +110,10 @@ function install(G: any, profile: LocaleProfile | null, builtUA: BuiltUA | null)
           const url = args[0];
           if (typeof url === 'string') {
             blobUrls.delete(url);
-            const wrappers = wrappersByOriginal.get(url);
-            if (wrappers) {
-              wrappersByOriginal.delete(url);
-              for (const wrapperUrl of wrappers) {
-                try { Reflect.apply(originalRevoke, URLObject, [wrapperUrl]); } catch (e) {}
-              }
+            const wrappedUrl = wrappedUrls.get(url);
+            if (wrappedUrl) {
+              wrappedUrls.delete(url);
+              try { Reflect.apply(originalRevoke, URLObject, [wrappedUrl]); } catch (e) {}
             }
           }
         } catch (e) {}
@@ -127,12 +125,12 @@ function install(G: any, profile: LocaleProfile | null, builtUA: BuiltUA | null)
 
   function wrapBlobUrl(url: string, blob: any): string | null {
     try {
+      const cached = wrappedUrls.get(url);
+      if (cached) return cached;
       const wrappedBlob = new BlobCtor([prelude, blob], { type: blob.type || '' });
       const wrappedUrl = createNative(wrappedBlob);
       if (!wrappedUrl) return null;
-      const list = wrappersByOriginal.get(url);
-      if (list) list.push(wrappedUrl);
-      else wrappersByOriginal.set(url, [wrappedUrl]);
+      wrappedUrls.set(url, wrappedUrl);
       return wrappedUrl;
     } catch (e) {
       return null;
