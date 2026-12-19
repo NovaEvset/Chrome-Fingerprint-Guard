@@ -219,12 +219,12 @@ try {
   const canvasB = await targetB.page.evaluate(canvasProbe);
   const fontSub = await targetSub.page.evaluate(fontProbe);
   const fontB = await targetB.page.evaluate(fontProbe);
-  check('same site subdomain shares canvas noise', canvasSub === canvasA,
+  check('different subdomain changes canvas noise', canvasSub !== canvasA,
     canvasSub + ' vs ' + canvasA);
   check('different site changes canvas noise', canvasB !== canvasA,
     canvasB + ' vs ' + canvasA);
-  check('same site subdomain shares font results',
-    JSON.stringify(fontSub) === JSON.stringify(fontA),
+  check('different subdomain changes font results',
+    JSON.stringify(fontSub) !== JSON.stringify(fontA),
     JSON.stringify({ fontA, fontSub }));
   check('different site changes font results',
     JSON.stringify(fontB) !== JSON.stringify(fontA),

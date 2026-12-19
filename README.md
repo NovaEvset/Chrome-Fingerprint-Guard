@@ -15,8 +15,8 @@ Chrome 159+ 的站点级指纹与环境伪装扩展，使用 Manifest V3 与 Typ
 
 ## 原理
 
-1. **站点与密钥**：以顶级站点 eTLD+1 为指纹上下文。`chrome.storage.session` 保存会话密钥，经 HKDF-SHA-256 派生站点密钥，再经 HMAC-SHA-256 派生 Canvas、Audio、GPU、字体与语音密钥。同一站点在单次浏览器会话内刷新保持稳定，切换站点或浏览器重启后变化。
-2. **页面注入**：内容脚本在 `document-start` 运行；被覆盖的 getter 与方法以原生函数为 Proxy 目标，保留 `[native code]` 外观。同源 iframe、Blob Worker 与 Trusted Types 策略复用相同站点密钥。
+1. **站点与密钥**：以顶级站点主机名为指纹上下文，各子域分别派生独立密钥；第三方 Cookie 隔离仍按 eTLD+1 判定第一方。`chrome.storage.session` 保存会话密钥，经 HKDF-SHA-256 派生站点密钥，再经 HMAC-SHA-256 派生 Canvas、Audio、GPU、字体与语音密钥。同一主机名在单次浏览器会话内刷新保持稳定，切换主机名或浏览器重启后变化。
+2. **页面注入**：内容脚本在 `document-start` 运行；被覆盖的 getter 与方法以原生函数为 Proxy 目标，保留 `[native code]` 外观。同源 iframe、Blob Worker 与 Trusted Types 策略复用相同主机密钥。
 3. **出口 IP 分类**：`chrome.webRequest` 的 `details.ip` 按帧主机名分类；`198.18.0.0/16` fake-IP 与未知主机执行伪装，公网 IPv4/IPv6 主机保持原生。需要伪装时查询 `https://ipwho.is/` 获取出口 IP，按地区映射时区、语言与代表坐标，结果缓存 6 小时。
 4. **网络与存储策略**：动态 DNR 规则写入 `Accept-Language`、UA / Client Hints 并过滤第三方 Cookie；可选 `browsingData` 权限在最后一个普通窗口关闭后及下次启动时清理 HTTP 缓存与 CacheStorage。
 

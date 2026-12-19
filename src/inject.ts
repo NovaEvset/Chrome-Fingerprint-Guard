@@ -7,7 +7,7 @@ import { prepareGpuProbe } from './gpu';
 import { installLocaleProtection } from './locale';
 import { installSpeechSynthesisProtection } from './speech';
 import { detectPlatform, deriveSiteKeys, readSessionKey } from './session';
-import { getOwnSiteId, getTopLevelSiteId } from './site';
+import { getOwnSiteId, getTopLevelHostId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
 import { installUA, normalizeUAPreset, presetPlatform, type BuiltUA } from './ua';
 import { installWebGLProtection } from './webgl';
@@ -28,9 +28,10 @@ import { installWorkerIdentityProtection } from './worker';
     typeof CFG.sessionKey === 'string' ? CFG.sessionKey : undefined
   );
   const siteId = getTopLevelSiteId(G);
+  const hostId = getTopLevelHostId(G);
   const uaPreset = normalizeUAPreset(PROFILE.uaPreset);
   const platform = presetPlatform(uaPreset) || detectPlatform(G);
-  const keys = deriveSiteKeys(sessionKey, siteId);
+  const keys = deriveSiteKeys(sessionKey, hostId);
 
   try { delete G.__FP_CONFIG__; } catch (e) {}
   try { delete G.__FP_SESSION__; } catch (e) {}
@@ -68,17 +69,17 @@ import { installWorkerIdentityProtection } from './worker';
   // site context before the sandbox is used.
   let isSubframe = false;
   try { isSubframe = G.top !== G; } catch (e) { isSubframe = true; }
-  if (siteId === 'page' && isSubframe) return;
+  if (hostId === 'page' && isSubframe) return;
 
   const REALM_MARK = Symbol.for('__fp_guard_realm__');
 
   function installRealm(realm: any): void {
     if (!realm) return;
     try {
-      if (realm[REALM_MARK] === siteId) return;
+      if (realm[REALM_MARK] === hostId) return;
     } catch (e) {}
     const diag = features.canvas && CFG.diag ? createDiagState(siteId) : null;
-    const base = { siteId, platform, realm, diag };
+    const base = { siteId: hostId, platform, realm, diag };
     if (features.canvas) {
       try { installCanvasProtection({ ...base, seed: keys.canvas }); } catch (e) {}
     }
@@ -155,7 +156,7 @@ import { installWorkerIdentityProtection } from './worker';
     }
     try {
       Object.defineProperty(realm, REALM_MARK, {
-        value: siteId,
+        value: hostId,
         configurable: true
       });
     } catch (e) {}

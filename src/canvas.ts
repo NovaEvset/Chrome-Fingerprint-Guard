@@ -5,9 +5,9 @@
 // HTMLCanvasElement toDataURL / toBlob and OffscreenCanvas convertToBlob.
 // WebGL rendering and readPixels stay native.
 //
-// Each site derives one key from the session and site seed. All canvases and
-// exports for that site reuse the key, so reloads stay stable while different
-// sites and browser sessions receive different noise.
+// Each top-level host derives one key from the session and host seed. All
+// canvases and exports for that host reuse the key, so reloads stay stable
+// while different hosts and browser sessions receive different noise.
 // Opaque 8-bit pixels receive sparse +/-1 on RGB. Semi-transparent pixels use
 // representable premultiplied values. Alpha remains unchanged.
 

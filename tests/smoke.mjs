@@ -267,8 +267,8 @@ async function main() {
   }
   const canvasASub = await pageASub.evaluate(canvasProbe);
   const canvasB = await pageB.evaluate(canvasProbe);
-  check('same eTLD+1 subdomain shares canvas noise',
-    canvasASub.hash === canvasA.hash,
+  check('different subdomain uses different canvas noise',
+    canvasASub.hash !== canvasA.hash,
     canvasASub.hash + ' vs ' + canvasA.hash);
   check('different eTLD+1 uses different canvas noise',
     canvasB.hash !== canvasA.hash,
@@ -409,8 +409,8 @@ async function main() {
   } else {
     check('audio protection changes output', audioA.channel !== cleanAudio.channel,
       audioA.channel + ' vs ' + cleanAudio.channel);
-    check('same eTLD+1 subdomain shares audio context',
-      audioA.channel === audioASub.channel, audioA.channel + ' vs ' + audioASub.channel);
+    check('different subdomain uses a different audio context',
+      audioA.channel !== audioASub.channel, audioA.channel + ' vs ' + audioASub.channel);
     check('different eTLD+1 uses a different audio context',
       audioA.channel !== audioB.channel, audioA.channel + ' vs ' + audioB.channel);
 
@@ -480,8 +480,8 @@ async function main() {
   const fontA = await pageA.evaluate(fontProbe);
   const fontB = await pageB.evaluate(fontProbe);
   const fontASub = await pageASub.evaluate(fontProbe);
-  check('same eTLD+1 subdomain shares font standardization',
-    JSON.stringify(fontA) === JSON.stringify(fontASub),
+  check('different subdomain uses a different font order',
+    JSON.stringify(fontA) !== JSON.stringify(fontASub),
     JSON.stringify(fontA) + ' vs ' + JSON.stringify(fontASub));
   check('different eTLD+1 can use a different font order',
     JSON.stringify(fontA) !== JSON.stringify(fontB),

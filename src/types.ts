@@ -8,7 +8,7 @@ export interface LocaleProfile {
 }
 
 export interface PatchOptions {
-  /** eTLD+1 of the top-level site, shared by all frames. */
+  /** Top-level hostname shared by all frames. */
   siteId: string;
   /** 32-byte site- or surface-specific key. */
   seed: Uint8Array;

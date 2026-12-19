@@ -1,10 +1,12 @@
-// Top-level site identity for per-site fingerprint contexts.
+// Top-level host and site identity for per-site fingerprint contexts.
 //
-// A third-party iframe must derive the same site id as its top-level page, so
-// the id is computed from the top-level origin rather than from the frame's
-// own location. The result is the registrable domain (eTLD+1, including
-// private suffixes such as github.io); IP literals, localhost and pages
-// without a usable host fall back to the hostname or the literal 'page'.
+// A third-party iframe must derive the same identity as its top-level page, so
+// identities are computed from the top-level origin rather than from the
+// frame's own location. Fingerprint keys use the full hostname so separate
+// subdomains receive distinct seeds; third-party cookie isolation uses the
+// registrable domain (eTLD+1, including private suffixes such as github.io).
+// IP literals, localhost and pages without a usable host fall back to the
+// hostname or the literal 'page'.
 
 import { getDomain } from 'tldts';
 
@@ -99,6 +101,12 @@ function siteIdFromHost(host: string): string {
     }
   } catch (e) {}
   return host || FALLBACK_SITE_ID;
+}
+
+/** Normalized top-level hostname shared by all frames of that page. */
+export function getTopLevelHostId(win?: any): string {
+  const target = win || (typeof window !== 'undefined' ? window : globalThis);
+  return topLevelHost(target) || FALLBACK_SITE_ID;
 }
 
 /** Registrable top-level site (eTLD+1) shared by all frames of that site. */
