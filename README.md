@@ -24,7 +24,7 @@ Chrome 159+ 的站点级指纹与环境伪装扩展，使用 Manifest V3 与 Typ
 
 ## 安装与构建
 
-从 Release 下载 `fp-guard-extension-v0.7.4.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
+从 Release 下载 `fp-guard-extension-v0.7.5.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
 
 ```bash
 npm install
