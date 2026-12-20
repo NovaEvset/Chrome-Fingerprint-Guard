@@ -37,7 +37,7 @@ npx playwright install chromium
 npm test
 ```
 
-测试可使用 `CHROME_PATH` 指向本机 Chrome for Testing 159+。
+测试可使用 `CHROME_PATH` 指向本机 Chrome for Testing 113+。
 
 ## 许可
 

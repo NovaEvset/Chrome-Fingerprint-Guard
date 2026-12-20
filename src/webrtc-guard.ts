@@ -73,8 +73,8 @@ export function installWebRTC(G: any): boolean {
   patch(G, 'webkitRTCPeerConnection');
   patch(G, 'mozRTCPeerConnection');
 
-  // Chrome 159 has no Window.prototype.RTCPeerConnection, but keep this for
-  // future/reference-implementation variants.
+  // Chromium does not expose Window.prototype.RTCPeerConnection, but keep this
+  // for future/reference-implementation variants.
   try {
     if (G.Window && Object.prototype.hasOwnProperty.call(G.Window.prototype, 'RTCPeerConnection')) {
       Object.defineProperty(G.Window.prototype, 'RTCPeerConnection', desc);
