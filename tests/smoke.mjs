@@ -485,6 +485,40 @@ async function main() {
     JSON.stringify(fontA) !== JSON.stringify(fontB),
     JSON.stringify(fontA) + ' vs ' + JSON.stringify(fontB));
 
+  const winFontSpy = `globalThis.__fontSeen = [];
+const __nativeMeasure = CanvasRenderingContext2D.prototype.measureText;
+CanvasRenderingContext2D.prototype.measureText = function (...args) {
+  globalThis.__fontSeen.push(this.font);
+  return __nativeMeasure.apply(this, args);
+};
+`;
+  const winPage = await cleanContext.newPage();
+  await winPage.addInitScript({
+    content: winFontSpy + initScript({ ...CORE, uaPreset: 'win' })
+  });
+  await winPage.goto(siteA);
+  const variableFonts = await winPage.evaluate(() => {
+    const ctx = document.createElement('canvas').getContext('2d');
+    for (const family of ['Segoe UI Variable Text', 'Segoe UI Variable Display',
+      'Segoe UI Variable Unknown']) {
+      ctx.font = `72px "${family}", monospace`;
+      ctx.measureText('Windows 11');
+    }
+    return {
+      families: ['', ' Display', ' Small', ' Text'].map(suffix =>
+        document.fonts.check(`16px "Segoe UI Variable${suffix}"`)),
+      unknown: document.fonts.check('16px "Segoe UI Variable Unknown"'),
+      measured: globalThis.__fontSeen.slice()
+    };
+  });
+  check('Windows font protection retains Segoe UI Variable families',
+    variableFonts.families.every(Boolean) && !variableFonts.unknown &&
+    variableFonts.measured[0].includes('"Segoe UI Variable Text"') &&
+    variableFonts.measured[1].includes('"Segoe UI Variable Display"') &&
+    !variableFonts.measured[2].includes('"Segoe UI Variable Unknown"'),
+    JSON.stringify(variableFonts));
+  await winPage.close();
+
   const fontCheck = await pageA.evaluate(() => ({
     known: document.fonts.check(/^Win|^Mac/i.test(navigator.platform) ? '16px "Arial"' : '16px "DejaVu Sans"'),
     missing: document.fonts.check('16px "DefinitelyMissingFontXYZ"')

@@ -30,7 +30,9 @@ const WINDOWS_FONTS: readonly string[] = [
   'Microsoft Yi Baiti', 'MingLiU-ExtB', 'MingLiU_HKSCS-ExtB', 'Mongolian Baiti',
   'MS Gothic', 'MV Boli', 'Myanmar Text', 'Nirmala UI', 'Palatino Linotype',
   'Segoe MDL2 Assets', 'Segoe Print', 'Segoe Script', 'Segoe UI',
-  'Segoe UI Emoji', 'Segoe UI Historic', 'Segoe UI Symbol', 'SimSun', 'Sitka',
+  'Segoe UI Emoji', 'Segoe UI Historic', 'Segoe UI Symbol', 'Segoe UI Variable',
+  'Segoe UI Variable Display', 'Segoe UI Variable Small', 'Segoe UI Variable Text',
+  'SimSun', 'Sitka',
   'Sylfaen', 'Symbol', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana',
   'Webdings', 'Wingdings', 'Yu Gothic'
 ];
