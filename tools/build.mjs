@@ -4,7 +4,7 @@ await import('./gen-profiles.mjs');
 
 const common = {
   bundle: true,
-  target: 'chrome159',
+  target: 'chrome141',
   logLevel: 'info',
   legalComments: 'none'
 };

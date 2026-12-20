@@ -1,7 +1,7 @@
-// Chrome 159 core tests for the rewritten site-context protection.
+// Chrome 141+ core tests for the rewritten site-context protection.
 //
 // Run after `npm run build` from the extension root:
-//   CHROME_PATH=/tmp/chrome159/chrome-linux64/chrome npm run smoke
+//   CHROME_PATH=/tmp/chrome141/chrome-linux64/chrome npm run smoke
 
 import fs from 'node:fs';
 import { canvasSequence, frameSequence } from './canvas-probes.mjs';

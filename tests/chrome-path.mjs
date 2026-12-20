@@ -1,6 +1,6 @@
 // Resolve a full Chrome/Chromium build (not the headless shell). Extensions
-// need the full browser. Set CHROME_PATH to a Chrome for Testing 159 binary:
-//   CHROME_PATH=/tmp/chrome159/chrome-linux64/chrome npm test
+// need the full browser. Set CHROME_PATH to a Chrome for Testing 141+ binary:
+//   CHROME_PATH=/tmp/chrome141/chrome-linux64/chrome npm test
 
 import fs from 'node:fs';
 import os from 'node:os';

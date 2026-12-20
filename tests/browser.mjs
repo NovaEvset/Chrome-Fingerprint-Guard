@@ -1,4 +1,4 @@
-// Shared Chrome 159 launch helpers.
+// Shared Chrome 141+ launch helpers.
 import { chromium } from 'playwright';
 import { chromePath } from './chrome-path.mjs';
 

@@ -1,7 +1,7 @@
-// Chrome 159 extension integration tests for the rewritten architecture.
+// Chrome 141+ extension integration tests for the rewritten architecture.
 //
 // Run after `npm run build`:
-//   CHROME_PATH=/tmp/chrome159/chrome-linux64/chrome npm run extension
+//   CHROME_PATH=/tmp/chrome141/chrome-linux64/chrome npm run extension
 
 import fs from 'node:fs';
 import { canvasSequence, frameSequence } from './canvas-probes.mjs';
@@ -143,7 +143,9 @@ function fpScript(list) {
 console.log('Chrome:', CHROME);
 const manifest = JSON.parse(fs.readFileSync(path.join(EXT, 'manifest.json'), 'utf8'));
 const permissions = manifest.permissions || [];
-check('manifest version is 0.7.5', manifest.version === '0.7.5', manifest.version);
+check('manifest version is 0.7.6', manifest.version === '0.7.6', manifest.version);
+check('manifest minimum Chrome is 141', manifest.minimum_chrome_version === '141',
+  manifest.minimum_chrome_version);
 check('manifest has no debugger permission', !permissions.includes('debugger'),
   JSON.stringify(permissions));
 check('TypeScript source is present', fs.existsSync(path.join(EXT, 'src/inject.ts')));

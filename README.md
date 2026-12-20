@@ -1,6 +1,6 @@
 # FP Guard
 
-Chrome 159+ 的站点级指纹与环境伪装扩展，使用 Manifest V3 与 TypeScript 编写，通过 esbuild 打包为 MAIN world 内容脚本。油猴脚本版本位于 [tampermonkey 分支](https://github.com/NovaEvset/Chrome-Fingerprint-Guard/tree/tampermonkey)。
+Chrome 141+ 的站点级指纹与环境伪装扩展，使用 Manifest V3 与 TypeScript 编写，通过 esbuild 打包为 MAIN world 内容脚本。油猴脚本版本位于 [tampermonkey 分支](https://github.com/NovaEvset/Chrome-Fingerprint-Guard/tree/tampermonkey)。
 
 > 本仓库源码多数为 vibe coding 产物：功能由对话式迭代与自动化测试驱动，未经过完整人工代码审计。仅用于隐私保护、兼容性研究和获得授权的测试，使用风险自行承担。
 
@@ -24,7 +24,7 @@ Chrome 159+ 的站点级指纹与环境伪装扩展，使用 Manifest V3 与 Typ
 
 ## 安装与构建
 
-从 Release 下载 `fp-guard-extension-v0.7.5.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
+从 Release 下载 `fp-guard-extension-v0.7.6.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
 
 ```bash
 npm install
@@ -34,7 +34,7 @@ npm run export
 npm test
 ```
 
-`npm run export` 输出到 `dist/fp-guard-unpacked/`。测试需安装 Playwright Chromium，或设置 `CHROME_PATH` 指向 Chrome for Testing 159+。
+`npm run export` 输出到 `dist/fp-guard-unpacked/`。测试需安装 Playwright Chromium，或设置 `CHROME_PATH` 指向 Chrome for Testing 141+。
 
 ## 分支
 
