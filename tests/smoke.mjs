@@ -390,14 +390,25 @@ async function main() {
     canvasReload.hash + ' vs ' + canvasA.hash);
 
   const framePage = await newPage(diagContext, siteA);
+  const topSeq = await framePage.evaluate(canvasSequence);
   const topSite = await framePage.evaluate(() => window.__FP_DIAG__?.siteId);
   const third = await frameSequence(framePage, frameUrl);
   const sandbox = await framePage.evaluate(canvasSequence, { sandbox: true });
-  for (const [name, seq] of Object.entries({ third, sandbox })) {
-    check(`${name} iframe inherits the top site with stable canvases`,
-      topSite === 'example.test' && seq.siteId === topSite && seq.repeats === 1 && !seq.unstable,
-      JSON.stringify({ topSite, seq }));
-  }
+  check('same-origin iframe inherits the top site canvas context',
+    topSite === 'example.test' && sandbox.siteId === topSite &&
+    sandbox.hash === topSeq.hash && sandbox.repeats === 1 && !sandbox.unstable,
+    JSON.stringify({ topSite, topSeq, sandbox }));
+  check('cross-site iframe uses a distinct stable canvas context',
+    third.siteId === topSite && third.repeats === 1 && !third.unstable &&
+    third.hash !== topSeq.hash,
+    JSON.stringify({ topSite, topSeq, third }));
+  const framePageB = await newPage(diagContext, siteB);
+  const thirdB = await frameSequence(framePageB, frameUrl);
+  check('same third-party frame under another top site uses a different canvas context',
+    thirdB.siteId === 'example2.test' && thirdB.repeats === 1 && !thirdB.unstable &&
+    thirdB.hash !== third.hash,
+    JSON.stringify({ third, thirdB }));
+  await framePageB.close();
   await framePage.close();
 
   const cleanAudio = await cleanPage.evaluate(audioProbe);

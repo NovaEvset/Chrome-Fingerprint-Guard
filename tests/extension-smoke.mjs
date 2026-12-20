@@ -273,10 +273,18 @@ try {
     const id = await target.page.evaluate(() => window.__FP_DIAG__?.siteId);
     check(`diagnostic site for ${new URL(target.page.url()).hostname}`, id === site, id);
   }
-  const frame = await frameSequence(targetA.page, frameUrl);
-  check('third-party iframe uses top site with stable canvases',
-    frame.siteId === 'example.test' && frame.repeats === 1 && !frame.unstable,
-    JSON.stringify(frame));
+  const topSeqA = await targetA.page.evaluate(canvasSequence);
+  const topSeqB = await targetB.page.evaluate(canvasSequence);
+  const frameA = await frameSequence(targetA.page, frameUrl);
+  const frameB = await frameSequence(targetB.page, frameUrl);
+  check('third-party iframe uses a distinct stable canvas context',
+    frameA.siteId === 'example.test' && frameA.repeats === 1 && !frameA.unstable &&
+    frameA.hash !== topSeqA.hash,
+    JSON.stringify({ topSeqA, frameA }));
+  check('same third-party frame under another top site changes canvas context',
+    frameB.siteId === 'example2.test' && frameB.repeats === 1 && !frameB.unstable &&
+    frameB.hash !== frameA.hash && frameB.hash !== topSeqB.hash,
+    JSON.stringify({ topSeqB, frameA, frameB }));
 
   await popup.reload();
   await popup.locator('#diag:checked').waitFor();

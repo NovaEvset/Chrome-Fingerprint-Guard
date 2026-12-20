@@ -8,7 +8,7 @@ export interface LocaleProfile {
 }
 
 export interface PatchOptions {
-  /** Top-level hostname shared by all frames. */
+  /** Top-level hostname, or topHost|frameHost for a cross-site frame. */
   siteId: string;
   /** 32-byte site- or surface-specific key. */
   seed: Uint8Array;

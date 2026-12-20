@@ -7,7 +7,8 @@
     "smoke": "node smoke.mjs",
     "extension": "node extension-smoke.mjs",
     "profile": "node extension-profile.mjs",
-    "test": "node host-class.mjs && node smoke.mjs && node extension-smoke.mjs && node extension-profile.mjs"
+    "test": "node host-class.mjs && node site.mjs && node smoke.mjs && node extension-smoke.mjs && node extension-profile.mjs",
+    "site": "node site.mjs"
   },
   "devDependencies": {
     "playwright": "1.66.0"
