@@ -19,6 +19,11 @@ export function canvasSequence({ pattern = 'text', count = 2, offscreen = false,
     };
     const read = (ctx) => ctx.getImageData(0, 0, 240, 80).data;
     const same = (a, b) => a.every((v, i) => v === b[i]);
+    const hash = (bytes) => {
+      let h = 0x811c9dc5;
+      for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
+      return h >>> 0;
+    };
     let previous, first, original;
     let repeats = 0, unstable = 0, invalid = 0, changed = 0;
     for (let i = 0; i < count; i++) {
@@ -42,7 +47,11 @@ export function canvasSequence({ pattern = 'text', count = 2, offscreen = false,
     first.canvas.width = 240;
     draw(first);
     if (!same(original, read(first))) unstable++;
-    return { repeats, unstable, invalid, changed, siteId: win.__FP_DIAG__?.siteId };
+    return {
+      repeats, unstable, invalid, changed,
+      hash: original ? hash(original) : null,
+      siteId: win.__FP_DIAG__?.siteId
+    };
   } finally {
     frame?.remove();
   }

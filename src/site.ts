@@ -1,12 +1,13 @@
-// Top-level host and site identity for per-site fingerprint contexts.
+// Top-level host, frame host and site identity for per-site fingerprint
+// contexts.
 //
-// A third-party iframe must derive the same identity as its top-level page, so
-// identities are computed from the top-level origin rather than from the
-// frame's own location. Fingerprint keys use the full hostname so separate
-// subdomains receive distinct seeds; third-party cookie isolation uses the
-// registrable domain (eTLD+1, including private suffixes such as github.io).
-// IP literals, localhost and pages without a usable host fall back to the
-// hostname or the literal 'page'.
+// Fingerprint keys use the top-level hostname, plus the frame's own hostname
+// when the two differ. A same-host frame shares its page key; a cross-site
+// iframe receives a key that differs both from its embedder and from the same
+// iframe embedded under another top-level host. Third-party cookie isolation
+// uses the registrable domain (eTLD+1, including private suffixes such as
+// github.io). IP literals, localhost and pages without a usable host fall back
+// to the hostname or the literal 'page'.
 
 import { getDomain } from 'tldts';
 
@@ -91,6 +92,40 @@ function topLevelHost(win: any): string {
   }
 }
 
+function frameOwnHost(win: any): string {
+  try {
+    const origin = win.location && win.location.origin;
+    if (origin && origin !== 'null') {
+      const host = hostnameFromUrl(origin);
+      if (host) return host;
+    }
+  } catch (e) {}
+
+  // A sandboxed frame has an opaque origin ("null"), while location.hostname
+  // still reports the host of the frame's own URL.
+  try {
+    const host = normalizeHost((win.location && win.location.hostname) || '');
+    if (host) return host;
+  } catch (e) {}
+
+  // about:blank and srcdoc frames have no host of their own. The immediate
+  // parent origin identifies the document that created the frame.
+  try {
+    const ancestors = win.location && win.location.ancestorOrigins;
+    if (ancestors && ancestors.length > 0) {
+      const host = hostnameFromUrl(ancestors[0]);
+      if (host) return host;
+    }
+  } catch (e) {}
+
+  try {
+    const host = hostnameFromUrl(win.document && win.document.referrer);
+    if (host) return host;
+  } catch (e) {}
+
+  return '';
+}
+
 function siteIdFromHost(host: string): string {
   if (!host) return FALLBACK_SITE_ID;
   try {
@@ -103,10 +138,26 @@ function siteIdFromHost(host: string): string {
   return host || FALLBACK_SITE_ID;
 }
 
-/** Normalized top-level hostname shared by all frames of that page. */
+/** Normalized top-level hostname. */
 export function getTopLevelHostId(win?: any): string {
   const target = win || (typeof window !== 'undefined' ? window : globalThis);
   return topLevelHost(target) || FALLBACK_SITE_ID;
+}
+
+/**
+ * Fingerprint context shared by all realms of a frame.
+ *
+ * Top-level and same-host frames use the top-level hostname alone. Frames
+ * whose own hostname differs use `topHost|frameHost`, so a cross-site frame is
+ * isolated from its embedder and from the same frame under another top-level
+ * site while staying stable across reloads.
+ */
+export function getFingerprintContextId(win?: any): string {
+  const target = win || (typeof window !== 'undefined' ? window : globalThis);
+  const top = topLevelHost(target) || FALLBACK_SITE_ID;
+  const own = frameOwnHost(target);
+  if (!own || own === top) return top;
+  return top + '|' + own;
 }
 
 /** Registrable top-level site (eTLD+1) shared by all frames of that site. */

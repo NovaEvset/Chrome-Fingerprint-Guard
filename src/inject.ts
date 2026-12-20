@@ -7,7 +7,7 @@ import { prepareGpuProbe } from './gpu';
 import { installLocaleProtection } from './locale';
 import { installSpeechSynthesisProtection } from './speech';
 import { detectPlatform, deriveSiteKeys } from './session';
-import { getOwnSiteId, getTopLevelHostId, getTopLevelSiteId } from './site';
+import { getFingerprintContextId, getOwnSiteId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
 import { installUA, presetPlatform, type BuiltUA } from './ua';
 import { installWebGLProtection } from './webgl';
@@ -20,25 +20,25 @@ import type { Settings } from './settings';
 export function install(G: Window & typeof globalThis, features: Settings, sessionKey: Uint8Array,
   storedProfile?: StoredProfile | null) {
   const siteId = getTopLevelSiteId(G);
-  const hostId = getTopLevelHostId(G);
+  const contextId = getFingerprintContextId(G);
   const uaPreset = features.uaPreset;
   const platform = presetPlatform(uaPreset) || detectPlatform(G);
-  const keys = deriveSiteKeys(sessionKey, hostId);
+  const keys = deriveSiteKeys(sessionKey, contextId);
   const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
 
   let isSubframe = false;
   try { isSubframe = G.top !== G; } catch (e) { isSubframe = true; }
-  if (hostId === 'page' && isSubframe) return;
+  if (contextId === 'page' && isSubframe) return;
 
   const REALM_MARK = Symbol.for('__fp_guard_realm__');
 
   function installRealm(realm: any): void {
     if (!realm) return;
     try {
-      if (realm[REALM_MARK] === hostId) return;
+      if (realm[REALM_MARK] === contextId) return;
     } catch (e) {}
     const diag = features.canvas && features.diag ? createDiagState(siteId) : null;
-    const base = { siteId: hostId, platform, realm, diag };
+    const base = { siteId: contextId, platform, realm, diag };
     if (features.canvas) {
       try { installCanvasProtection({ ...base, seed: keys.canvas }); } catch (e) {}
     }
@@ -111,7 +111,7 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     }
     try {
       Object.defineProperty(realm, REALM_MARK, {
-        value: hostId,
+        value: contextId,
         configurable: true
       });
     } catch (e) {}

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "npm run typecheck && npm run build && node tests/smoke.mjs && node tests/userscript.mjs && node tests/features.mjs"
+    "test": "npm run typecheck && npm run build && node tests/site.mjs && node tests/smoke.mjs && node tests/userscript.mjs && node tests/features.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

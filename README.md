@@ -6,7 +6,7 @@ FP Guard 的独立油猴脚本版本，与 [main 分支](https://github.com/Nova
 
 ## 功能
 
-- **Canvas / OffscreenCanvas**：同一主机名共用由会话与站点密钥派生的扰动，刷新后相同内容输出一致；切换主机名或会话周期变化。
+- **Canvas / OffscreenCanvas**：同一指纹上下文共用由会话与站点密钥派生的扰动，刷新后相同内容输出一致；切换到其他站点、跨站 iframe 宿主变化或会话周期轮换后变化。
 - **WebAudio**：处理 `AudioBuffer.getChannelData`、`copyFromChannel` 与 `AnalyserNode` 读回，提供加噪可写视图。
 - **WebGL / WebGPU**：同品牌、同平台、同纹理上限的候选型号内替换 vendor / renderer 与适配器信息。
 - **字体**：统一 `measureText`、`document.fonts.check()` 与本地字体枚举结果。
@@ -15,8 +15,8 @@ FP Guard 的独立油猴脚本版本，与 [main 分支](https://github.com/Nova
 
 ## 原理
 
-1. **站点与密钥**：按顶级站点主机名派生站点密钥与各模块密钥，各子域使用不同密钥；随机根密钥保存在油猴存储中，从首次生成起每 24 小时轮换。同一主机名在会话周期内刷新稳定，切换主机名或轮换周期后变化。
-2. **页面注入**：脚本在 `document-start` 运行；被覆盖的 getter 与方法以原生函数为 Proxy 目标，保留 `[native code]` 外观。同源 iframe、Blob Worker 与 Trusted Types 策略复用相同主机密钥。
+1. **站点与密钥**：指纹上下文使用顶级主机名，跨站 iframe 使用顶层主机名与自身主机名的组合，各子域使用不同密钥；随机根密钥保存在油猴存储中，从首次生成起每 24 小时轮换。同一上下文在会话周期内刷新稳定，切换站点、跨站帧宿主或轮换周期后变化。
+2. **页面注入**：脚本在 `document-start` 运行；被覆盖的 getter 与方法以原生函数为 Proxy 目标，保留 `[native code]` 外观。同源 iframe 复用所在帧的上下文密钥，跨站 iframe 按顶层主机名与自身主机名派生独立密钥；Blob Worker 与 Trusted Types 策略复用同一环境注入路径。
 3. **设置与构建**：设置面板由脚本在页面内提供，使用 `GM_getValue` / `GM_setValue` 自动保存，`GM_registerMenuCommand` 注册顶层菜单；`tools/build.mjs` 使用 esbuild 生成单文件 IIFE，并内联 `tldts` 站点后缀库与许可证。
 
 油猴脚本只修改页面 JS 可见值，HTTP 请求头、服务端 Cookie 与网络层策略保持浏览器原生；实际语音朗读依赖系统已安装音色。需要网络层规则、请求头改写或全局 Cookie 拦截时，使用 `main` 分支的 Chrome 扩展。
