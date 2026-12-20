@@ -59,7 +59,7 @@ export function initScript(settings = {}, interactive = false, ipReply = TOKYO_I
       window.queryLocalFonts = async () => [{family: 'Arial'}, {family: 'DejaVu Sans'}, {family: 'ExtraFont'}];
       window.originals = () => [CanvasRenderingContext2D.prototype.getImageData,
         WebGLRenderingContext.prototype.getParameter, AudioBuffer.prototype.getChannelData,
-        FontFaceSet.prototype.check, RTCPeerConnection];
+        Object.getPrototypeOf(document.fonts).check, RTCPeerConnection];
       window.before = originals();
     }
     ${INJECT}

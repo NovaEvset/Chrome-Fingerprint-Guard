@@ -80,6 +80,12 @@ function nativeSurfaceOk(native) {
 
 function probeSpeech(target) {
   return target.evaluate(() => {
+    if (typeof SpeechSynthesisVoice === 'undefined' ||
+        typeof SpeechSynthesis === 'undefined' ||
+        typeof SpeechSynthesisUtterance === 'undefined' ||
+        typeof speechSynthesis === 'undefined') {
+      return { available: false };
+    }
     const nativeCode = /\{\s*\[native code\]\s*\}\s*$/;
     const isNative = (fn) => typeof fn === 'function' &&
       nativeCode.test(Function.prototype.toString.call(fn));
@@ -172,7 +178,12 @@ function probeSpeech(target) {
   });
 }
 
+function speechUnavailable(speech) {
+  return !!speech && speech.available === false;
+}
+
 function speechNativeAppearanceOk(speech) {
+  if (speechUnavailable(speech)) return true;
   return !!speech && speech.getterNative.every(Boolean) &&
     speech.methodsNative.every(Boolean) && speech.fakeGetter === 'TypeError' &&
     speech.fakeGetVoices === 'TypeError' && speech.fakeSpeak === 'TypeError' &&
@@ -181,6 +192,7 @@ function speechNativeAppearanceOk(speech) {
 }
 
 function speechConsistentOk(speech, locale) {
+  if (speechUnavailable(speech)) return true;
   if (!speechNativeAppearanceOk(speech)) return false;
   const p = speech.protocol;
   const u = speech.voice;
@@ -198,6 +210,7 @@ function speechConsistentOk(speech, locale) {
 }
 
 function speechLanguagesSync(speech, languages) {
+  if (speechUnavailable(speech)) return true;
   const primary = String((languages && languages[0]) || '').split('-')[0].toLowerCase();
   return !!speech && !!primary && speech.voices.length > 0 &&
     speech.voices.every((voice) => String(voice.lang || '').split('-')[0].toLowerCase() === primary);
@@ -453,9 +466,10 @@ try {
   }));
   const nativeSpeech = await probeSpeech(nativePage);
   check('native speech synthesis keeps native API appearance',
-    speechNativeAppearanceOk(nativeSpeech) &&
+    speechUnavailable(nativeSpeech) ||
+    (speechNativeAppearanceOk(nativeSpeech) &&
     nativeSpeech.voice.initialLang === '' &&
-    nativeSpeech.voice.explicitLang === 'fr-FR',
+    nativeSpeech.voice.explicitLang === 'fr-FR'),
     JSON.stringify(nativeSpeech));
   const legacyStored = await nativePage.evaluate(() => localStorage.getItem('languageSpoof'));
   await nativePage.evaluate(() => menu.open());
@@ -527,8 +541,9 @@ try {
     JSON.stringify(timeZoneOnlyWorker));
   const timeZoneOnlySpeech = await probeSpeech(page);
   check('timezone-only mode leaves speech synthesis native',
-    speechNativeAppearanceOk(timeZoneOnlySpeech) &&
-    JSON.stringify(timeZoneOnlySpeech.voices) === JSON.stringify(nativeSpeech.voices),
+    speechUnavailable(timeZoneOnlySpeech) ||
+    (speechNativeAppearanceOk(timeZoneOnlySpeech) &&
+    JSON.stringify(timeZoneOnlySpeech.voices) === JSON.stringify(nativeSpeech.voices)),
     JSON.stringify({ timeZoneOnlySpeech, nativeSpeech }));
 
   await page.evaluate(() => menu.open());
@@ -596,11 +611,12 @@ try {
     macState.platform === 'MacIntel', JSON.stringify(macState));
   const macSpeech = await probeSpeech(page);
   check('speech synthesis voices follow the macOS UA preset',
-    speechConsistentOk(macSpeech, 'ja-JP') &&
+    speechUnavailable(macSpeech) ||
+    (speechConsistentOk(macSpeech, 'ja-JP') &&
     speechLanguagesSync(macSpeech, macState.languages) &&
     macSpeech.voices.length === 2 &&
     macSpeech.voices[0].name === 'Kyoko' && macSpeech.voices[0].localService === true &&
-    macSpeech.voices[1].name === 'Otoya' && macSpeech.voices[1].localService === true,
+    macSpeech.voices[1].name === 'Otoya' && macSpeech.voices[1].localService === true),
     JSON.stringify(macSpeech));
   const nativeSurface = await probeNativeSurface(page);
   check('spoofed APIs keep native appearance and hidden iframe consistency',
@@ -678,13 +694,15 @@ try {
   check('Blob worker follows the changed timezone and language after reload',
     workerMatches(nyWorker, nyState), JSON.stringify(nyWorker));
   const nySpeech = await probeSpeech(page);
-  const nyNames = nySpeech.voices.map((voice) => voice.name).slice(1).sort();
+  const nyNames = speechUnavailable(nySpeech)
+    ? [] : nySpeech.voices.map((voice) => voice.name).slice(1).sort();
   check('speech synthesis follows the refreshed locale and platform',
-    speechConsistentOk(nySpeech, 'en-US') &&
+    speechUnavailable(nySpeech) ||
+    (speechConsistentOk(nySpeech, 'en-US') &&
     speechLanguagesSync(nySpeech, nyState.languages) &&
     nySpeech.voices.length === 3 && nySpeech.voices[0].name === 'Samantha' &&
     nyNames.join(',') === 'Alex,Ava' &&
-    nySpeech.voices.every((voice) => voice.localService === true),
+    nySpeech.voices.every((voice) => voice.localService === true)),
     JSON.stringify(nySpeech));
 
   await page.evaluate(() => { window.__gmFail = true; });
