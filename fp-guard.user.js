@@ -1650,8 +1650,16 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     });
     if (replaceMethod(proto, "measureText", wrapper)) patchedObjects.add(proto);
   }
-  function patchFontFaceSetCheck(Ctor) {
-    const proto = Ctor && Ctor.prototype;
+  function patchFontFaceSetCheck(G) {
+    let proto = G.FontFaceSet && G.FontFaceSet.prototype;
+    if (!proto || typeof proto.check !== "function") {
+      try {
+        const fonts = G.document && G.document.fonts;
+        proto = fonts ? Object.getPrototypeOf(fonts) : null;
+      } catch (e) {
+        proto = null;
+      }
+    }
     if (!proto || typeof proto.check !== "function") return;
     if (patchedObjects.has(proto)) return;
     const nativeCheck = proto.check;
@@ -1743,7 +1751,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       const G = realm;
       patchMeasureText(G.CanvasRenderingContext2D);
       patchMeasureText(G.OffscreenCanvasRenderingContext2D);
-      patchFontFaceSetCheck(G.FontFaceSet);
+      patchFontFaceSetCheck(G);
       patchQueryLocalFonts(G);
     } catch (e) {
     }
