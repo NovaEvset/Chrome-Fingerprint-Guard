@@ -4,7 +4,7 @@ import http from 'node:http';
 import { launchBrowser, CHROME } from './browser.mjs';
 import { INJECT, initScript } from './manager.mjs';
 
-const CORE = { ipSpoof: false };
+const CORE = { ipSpoof: false, fixWindowSize: false };
 const INIT = initScript(CORE);
 const INIT_DIAG = initScript({ ...CORE, diag: true });
 
@@ -441,20 +441,13 @@ async function main() {
   } else if (!glA.supported || !glB.supported || !glAReload.supported) {
     check('protected pages retain WebGL support', false);
   } else {
-    const brand = (s) => {
-      const v = String(s || '');
-      if (/nvidia/i.test(v)) return 'nvidia';
-      if (/amd|radeon/i.test(v)) return 'amd';
-      if (/intel/i.test(v)) return 'intel';
-      if (/apple/i.test(v)) return 'apple';
-      if (/google|swiftshader/i.test(v)) return 'google';
-      return 'unknown';
-    };
-    check('WebGL vendor/renderer is spoofed', glA.renderer !== cleanGl.renderer,
-      glA.renderer + ' vs ' + cleanGl.renderer);
-    check('WebGL spoof keeps the real GPU brand',
-      brand(glA.renderer) === brand(cleanGl.renderer),
-      glA.renderer + ' vs ' + cleanGl.renderer);
+    check('WebGL vendor and renderer stay native',
+      glA.vendor === cleanGl.vendor && glA.renderer === cleanGl.renderer,
+      JSON.stringify({ cleanGl, glA }));
+    check('WebGL keeps native renderer across sites and reloads',
+      glB.vendor === cleanGl.vendor && glB.renderer === cleanGl.renderer &&
+      glAReload.vendor === cleanGl.vendor && glAReload.renderer === cleanGl.renderer,
+      JSON.stringify({ cleanGl, glB, glAReload }));
     check('WebGL native limits are unchanged', glA.maxTexture === cleanGl.maxTexture,
       glA.maxTexture + ' vs ' + cleanGl.maxTexture);
     check('WebGL version is unchanged', glA.version === cleanGl.version,
@@ -466,13 +459,6 @@ async function main() {
       JSON.stringify(glA.exts) + ' vs ' + JSON.stringify(cleanGl.exts));
     check('WebGL readPixels is not perturbed', glA.pixels === cleanGl.pixels,
       glA.pixels + ' vs ' + cleanGl.pixels);
-    check('WebGL renderer is stable on reload', glAReload.renderer === glA.renderer,
-      glAReload.renderer + ' vs ' + glA.renderer);
-    if (glA.renderer !== glB.renderer || glA.vendor !== glB.vendor) {
-      check('different eTLD+1 can use a different WebGL model', true);
-    } else {
-      warn('WebGL model library selected the same model for both sites; treated as a conservative small-library case');
-    }
   }
 
   const fontA = await pageA.evaluate(fontProbe);

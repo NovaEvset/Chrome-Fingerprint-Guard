@@ -22,7 +22,6 @@ export interface SiteKeys {
   siteKey: Uint8Array;
   canvas: Uint8Array;
   audio: Uint8Array;
-  webgl: Uint8Array;
   fonts: Uint8Array;
   speech: Uint8Array;
 }

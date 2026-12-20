@@ -10,16 +10,24 @@ interface Root {
   seed: string;
 }
 
+function readStoredRoot(): Root | null {
+  try {
+    return GM_getValue<Root | null>('root', null);
+  } catch (e) {
+    return null;
+  }
+}
+
 export function rotateRoot(): Root {
   const seed = bytesToHex(crypto.getRandomValues(new Uint8Array(SESSION_KEY_LEN)));
   const root = { created: Date.now(), seed };
-  GM_setValue('root', root);
+  try { GM_setValue('root', root); } catch (e) {}
   return root;
 }
 
 // 各标签页按相同的起始时间计算周期，跨周期时无需并发写入存储。
 export function loadSession() {
-  let root = GM_getValue<Root | null>('root', null);
+  let root = readStoredRoot();
   if (!Number.isSafeInteger(root?.created) || root.created <= 0 || root.created > Date.now() ||
       typeof root.seed !== 'string' || !/^[a-f0-9]{64}$/.test(root.seed)) {
     root = rotateRoot();
@@ -41,7 +49,6 @@ export function deriveSiteKeys(sessionKey: Uint8Array, siteId: string): SiteKeys
     siteKey,
     canvas: hmacSha256(siteKey, 'canvas'),
     audio: hmacSha256(siteKey, 'audio'),
-    webgl: hmacSha256(siteKey, 'webgl'),
     fonts: hmacSha256(siteKey, 'fonts'),
     speech: hmacSha256(siteKey, 'speech')
   };

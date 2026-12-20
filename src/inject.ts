@@ -3,15 +3,14 @@ import { createDiagState, installDiagSnapshot } from './diag';
 import { installCanvasProtection } from './canvas';
 import { installFontProtection } from './fonts';
 import { installGeolocationProtection } from './geolocation';
-import { prepareGpuProbe } from './gpu';
+import { installGeometryProtection, type GeometryPlatform } from './geometry';
+import { installGlobalPrivacyControl } from './gpc';
 import { installLocaleProtection } from './locale';
 import { installSpeechSynthesisProtection } from './speech';
 import { detectPlatform, deriveSiteKeys } from './session';
 import { getFingerprintContextId, getOwnSiteId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
 import { installUA, presetPlatform, type BuiltUA } from './ua';
-import { installWebGLProtection } from './webgl';
-import { installWebGPUProtection } from './webgpu';
 import { defineNativeGetter } from './native';
 import { installWorkerIdentityProtection } from './worker';
 import type { StoredProfile } from './ip-profile';
@@ -25,6 +24,17 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
   const platform = presetPlatform(uaPreset) || detectPlatform(G);
   const keys = deriveSiteKeys(sessionKey, contextId);
   const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
+  let nativeUA = '';
+  let nativePlatform = '';
+  try {
+    nativeUA = String((G.navigator && G.navigator.userAgent) || '');
+    nativePlatform = String((G.navigator && G.navigator.platform) || '');
+  } catch (e) {}
+  const android = uaPreset === 'native' &&
+    (/Android/i.test(nativeUA) || /Android/i.test(nativePlatform));
+  const geometryPlatform: GeometryPlatform = uaPreset !== 'native'
+    ? (presetPlatform(uaPreset) || platform)
+    : android ? 'android' : platform;
 
   let isSubframe = false;
   try { isSubframe = G.top !== G; } catch (e) { isSubframe = true; }
@@ -44,13 +54,6 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
     }
     if (features.audio) {
       try { installAudioProtection({ ...base, seed: keys.audio }); } catch (e) {}
-    }
-    if (features.webgl) {
-      try {
-        prepareGpuProbe(realm);
-        installWebGLProtection({ ...base, seed: keys.webgl });
-        installWebGPUProtection({ ...base, seed: keys.webgl });
-      } catch (e) {}
     }
     if (features.fonts) {
       try { installFontProtection({ ...base, seed: keys.fonts }); } catch (e) {}
@@ -86,11 +89,26 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
         });
       } catch (e) {}
     }
-    if (localeProfile || builtUA) {
-      try { installWorkerIdentityProtection(realm, localeProfile, builtUA); } catch (e) {}
+    if (features.globalPrivacyControl) {
+      try { installGlobalPrivacyControl(realm); } catch (e) {}
+    }
+    if (localeProfile || builtUA || features.globalPrivacyControl) {
+      try {
+        installWorkerIdentityProtection(realm, localeProfile, builtUA,
+          features.globalPrivacyControl);
+      } catch (e) {}
     }
     if (features.blockThirdPartyCookies && realm === G) {
       try { installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId); } catch (e) {}
+    }
+    if (features.fixWindowSize) {
+      try {
+        installGeometryProtection({
+          realm,
+          platform: geometryPlatform,
+          force: uaPreset !== 'native'
+        });
+      } catch (e) {}
     }
     if (diag) {
       installDiagSnapshot(realm, diag, () => {

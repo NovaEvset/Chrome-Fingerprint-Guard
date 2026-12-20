@@ -12,7 +12,19 @@ for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_
   assert.match(metadata, new RegExp(`@grant\\s+${api}\\b`));
 }
 assert.doesNotMatch(INJECT, /chrome\.(storage|privacy|scripting|runtime)|__FP_SESSION__|__FP_CONFIG__/);
-console.log('PASS  standalone metadata and grants');
+const configStart = INJECT.indexOf('const FP_CONFIG = {');
+assert.ok(configStart > 0 && configStart < INJECT.indexOf('/* tldts /'));
+const configBlock = INJECT.slice(configStart, INJECT.indexOf('};', configStart) + 2);
+for (const line of ['enabled: true', 'canvas: true', 'audio: true', 'fonts: true',
+  'webrtc: true', 'diag: false', 'ipSpoof: true', 'languageSpoof: false',
+  'blockThirdPartyCookies: false', 'fixWindowSize: true',
+  'globalPrivacyControl: true', 'uaPreset: 0']) {
+  assert.match(configBlock, new RegExp(line.replace(':', ':\\s*')));
+}
+assert.match(configBlock, /\/\/.*bool/);
+assert.match(configBlock, /\/\/.*int/);
+assert.doesNotMatch(configBlock, /webgl|clearCacheOnExit/);
+console.log('PASS  standalone metadata, grants and top-level config');
 
 const browser = await launchBrowser();
 try {
@@ -52,18 +64,21 @@ try {
     } catch (e) { return e.name; }
   };
   assert.equal(await page.evaluate(() => menu.label), 'FP Guard 设置');
-  assert.deepEqual(await changes(), [true, true, true, true, true]);
+  assert.deepEqual(await changes(), [true, false, true, true, true]);
   assert.equal(await page.evaluate(rtc), 'NotAllowedError');
   assert.equal(await page.evaluate(() => window.__FP_DIAG__), undefined);
+  assert.equal(await page.evaluate(() => navigator.globalPrivacyControl), true);
   const family = await page.evaluate(() => /^Win|^Mac/i.test(navigator.platform) ? 'Arial' : 'DejaVu Sans');
   assert.deepEqual(await page.evaluate(() => queryLocalFonts()), [{ family }]);
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();
-  assert.equal(await page.getByRole('checkbox').count(), 10);
+  assert.equal(await page.getByRole('checkbox').count(), 11);
   assert.equal(await page.locator('#diag').isChecked(), false);
   assert.equal(await page.locator('#ipSpoof').isChecked(), true);
-  assert.equal(await page.locator('#languageSpoof').isChecked(), true);
+  assert.equal(await page.locator('#languageSpoof').isChecked(), false);
+  assert.equal(await page.locator('#fixWindowSize').isChecked(), true);
+  assert.equal(await page.locator('#globalPrivacyControl').isChecked(), true);
   assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'detached' });
@@ -104,10 +119,10 @@ try {
   await open();
   assert.match(await page.locator('#diagnostics').innerText(), /不可用/);
   await page.locator('#diag').uncheck();
-  for (const [index, key] of ['canvas', 'webgl', 'audio', 'fonts', 'webrtc'].entries()) {
+  for (const [key, index] of [['canvas', 0], ['audio', 2], ['fonts', 3], ['webrtc', 4]]) {
     await page.locator('#' + key).uncheck();
     await apply();
-    assert.deepEqual(await changes(), Array.from({length: 5}, (_, i) => i !== index));
+    assert.deepEqual(await changes(), Array.from({length: 5}, (_, i) => i !== index && i !== 1));
     await open();
     await page.locator('#' + key).check();
   }
@@ -142,9 +157,9 @@ try {
   };
   assert.equal(await other.evaluate(frameRTC), 'NotAllowedError');
   await apply();
-  assert.deepEqual(await changes(), [true, true, false, true, true]);
+  assert.deepEqual(await changes(), [true, false, false, true, true]);
   await open();
-  for (const key of ['canvas', 'fonts', 'webgl']) await page.locator('#' + key).uncheck();
+  for (const key of ['canvas', 'fonts']) await page.locator('#' + key).uncheck();
   await apply();
   assert.deepEqual(await changes(), [false, false, false, false, true]);
   assert.equal(await page.evaluate(frameRTC), 'NotAllowedError');
@@ -162,19 +177,23 @@ try {
     await failure.addInitScript({content: initScript().replace(`const ${name} =`,
       `const ${name} = () => { throw new Error('unavailable'); }; const unused =`)});
     await failure.goto(url);
-    if (name === 'GM_getValue') {
-      let message = '';
-      failure.once('dialog', d => { message = d.message(); return d.dismiss(); });
-      await failure.evaluate(() => menu.open());
-      assert.match(message, /设置读取失败/);
-    } else {
-      await failure.evaluate(() => menu.open());
-      assert.equal(await failure.evaluate(() => document.documentElement.lastChild.tagName), 'DIV');
-      assert.equal(await failure.evaluate(rtc), 'NotAllowedError');
-    }
+    await failure.evaluate(() => menu.open());
+    assert.equal(await failure.evaluate(() => document.documentElement.lastChild.tagName), 'DIV');
+    assert.equal(await failure.evaluate(rtc), 'NotAllowedError');
+    assert.equal(await failure.evaluate(() => navigator.globalPrivacyControl), true);
     await failure.close();
   }
   console.log('PASS  menu survives unavailable storage or listeners');
+
+  const noMenu = await browser.newPage();
+  await noMenu.route('**/*', r => r.fulfill({contentType: 'text/html', body: '<!doctype html>'}));
+  await noMenu.addInitScript({content: initScript().replace('const GM_registerMenuCommand =',
+    'const GM_registerMenuCommand = undefined; const unused =')});
+  await noMenu.goto(url);
+  assert.equal(await noMenu.evaluate(rtc), 'NotAllowedError');
+  assert.equal(await noMenu.evaluate(() => navigator.globalPrivacyControl), true);
+  await noMenu.close();
+  console.log('PASS  protections work without menu command support');
 } finally {
   await browser.close();
 }

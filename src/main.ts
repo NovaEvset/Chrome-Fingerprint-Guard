@@ -11,9 +11,9 @@ let active: Settings;
 try {
   active = readSettings();
 } catch {
-  if (page.top === page) {
+  if (page.top === page && typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('FP Guard 设置', () => {
-      alert('设置读取失败，当前页未启用防护。请检查油猴存储权限后刷新。');
+      alert('设置读取失败，当前页未启用防护。请检查油猴存储权限或脚本开头配置后刷新。');
     });
   }
 }
@@ -40,9 +40,9 @@ function enableRTC(settings: Settings) {
 }
 
 function needsRuntime(settings: Settings) {
-  return settings.canvas || settings.audio || settings.webgl ||
-    settings.fonts || settings.ipSpoof || settings.languageSpoof ||
-    settings.blockThirdPartyCookies || settings.uaPreset !== 'native';
+  return settings.canvas || settings.audio || settings.fonts ||
+    settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies ||
+    settings.fixWindowSize || settings.globalPrivacyControl || settings.uaPreset !== 'native';
 }
 
 if (active) enableRTC(active);
@@ -65,11 +65,11 @@ if (page.top === page && active?.enabled && (active.ipSpoof || active.languageSp
 if (active) {
   let refresh: (() => void) | undefined;
   try {
-    for (const key of [...options, 'root', 'profileState']) {
+    for (const key of [...options.map((option) => 'panel.' + option), 'root', 'profileState']) {
       GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
         if (!remote) return;
         try {
-          if (key === 'enabled' || key === 'webrtc') enableRTC(readSettings());
+          enableRTC(readSettings());
           refresh?.();
         } catch { /* 存储恢复后可重新打开面板。 */ }
       });
@@ -77,8 +77,12 @@ if (active) {
   } catch {
     warning += '跨标签页同步不可用，请刷新页面后应用设置。';
   }
-  if (page.top === page) {
-    refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC,
-      refreshProfile, nativeUA);
+  if (page.top === page && typeof GM_registerMenuCommand === 'function') {
+    try {
+      refresh = registerPanel(active, sessionId, warning, () => rtc, enableRTC,
+        refreshProfile, nativeUA);
+    } catch {
+      warning += '设置面板不可用，可编辑脚本开头配置。';
+    }
   }
 }

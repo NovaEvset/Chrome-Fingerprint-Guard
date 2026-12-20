@@ -15,10 +15,12 @@ const TOKYO_IP = {
 
 // 核心回归使用固定的测试输入，各站点及子帧可重复比较。
 export function initScript(settings = {}, interactive = false, ipReply = TOKYO_IP) {
+  const seeded = {};
+  for (const [key, value] of Object.entries(settings)) seeded['panel.' + key] = value;
   return `(() => {
     if (!['http:', 'https:', 'file:'].includes(location.protocol)) return;
     const unsafeWindow = window;
-    const values = { ...${JSON.stringify(settings)},
+    const values = { ...${JSON.stringify(seeded)},
       root: { created: Date.now(), seed: Array.from({length:32}, (_, i) => i.toString(16).padStart(2, '0')).join('') } };
     const listeners = new Map();
     const interactive = ${interactive};

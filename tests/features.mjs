@@ -226,7 +226,8 @@ function probeBlobWorker(target, workerOptions) {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       offset: new Date(Date.now()).getTimezoneOffset(),
       platform: navigator.platform,
-      userAgent: navigator.userAgent
+      userAgent: navigator.userAgent,
+      globalPrivacyControl: navigator.globalPrivacyControl
     };
     onmessage = (event) => { value.doubled = event.data * 2; postMessage(value); };`;
     const blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -258,6 +259,7 @@ function workerMatches(worker, state) {
     worker.offset === state.offset &&
     worker.platform === state.platform &&
     worker.userAgent === state.ua &&
+    worker.globalPrivacyControl === true &&
     worker.doubled === 42 && worker.workerNative;
 }
 
@@ -270,7 +272,8 @@ function probeTrustedWorker(target) {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     offset: new Date(Date.now()).getTimezoneOffset(),
     platform: navigator.platform,
-    userAgent: navigator.userAgent
+    userAgent: navigator.userAgent,
+    globalPrivacyControl: navigator.globalPrivacyControl
   };
   onmessage = (event) => { value.doubled = event.data * 2; postMessage(value); };`));
 }
@@ -358,7 +361,7 @@ try {
   context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   context.on('page', (p) => p.on('pageerror', (e) => errors.push(e.message)));
-  await context.addInitScript({ content: initScript({}, true, TOKYO) });
+  await context.addInitScript({ content: initScript({ languageSpoof: true }, true, TOKYO) });
   const page = await context.newPage();
   await page.goto(url, { waitUntil: 'load' });
   await page.waitForFunction(() => {
@@ -404,7 +407,82 @@ try {
   check('Geolocation permission state is granted',
     await page.evaluate(async () => (await navigator.permissions.query({ name: 'geolocation' })).state) === 'granted');
 
-  const gpu = await page.evaluate(async () => {
+  const geometry = await page.evaluate(() => {
+    const g = globalThis.__FP_GEOMETRY__;
+    return g ? {
+      corrected: g.corrected, platform: g.platform, reasons: g.reasons,
+      reported: g.reported,
+      media: matchMedia('(device-width: ' + g.reported.screenWidth + 'px)').matches
+    } : null;
+  });
+  const gr = geometry && geometry.reported;
+  check('headless impossible geometry is corrected with consistent media query',
+    !!gr && geometry.corrected && gr.outerWidth > gr.innerWidth &&
+    gr.outerHeight > gr.innerHeight && gr.outerWidth <= gr.availWidth &&
+    gr.outerHeight <= gr.availHeight && gr.availWidth <= gr.screenWidth &&
+    gr.availHeight <= gr.screenHeight && geometry.media &&
+    gr.screenX >= 0 && gr.screenY >= 0, JSON.stringify(geometry));
+
+  const gpc = await page.evaluate(() => {
+    const desc = Object.getOwnPropertyDescriptor(Navigator.prototype, 'globalPrivacyControl');
+    let fake = 'no-throw';
+    try { desc.get.call(Object.create(Navigator.prototype)); } catch (e) { fake = e.name; }
+    return {
+      value: navigator.globalPrivacyControl,
+      native: !!desc && typeof desc.get === 'function' &&
+        /\[native code\]/.test(Function.prototype.toString.call(desc.get)),
+      name: desc && typeof desc.get === 'function' ? desc.get.name : null,
+      fake
+    };
+  });
+  check('GPC signal is exposed through navigator.globalPrivacyControl',
+    gpc.value === true && gpc.native && gpc.name === 'get globalPrivacyControl' &&
+    gpc.fake === 'TypeError', JSON.stringify(gpc));
+
+  const androidContext = await browser.newContext({
+    viewport: { width: 360, height: 640 },
+    userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 ' +
+      '(KHTML, like Gecko) Version/4.0 Chrome/159.0.0.0 Mobile Safari/537.36'
+  });
+  try {
+    await androidContext.addInitScript({ content: `(() => {
+      for (const prop of ['outerWidth', 'outerHeight']) {
+        Object.defineProperty(window, prop, {
+          configurable: true, enumerable: true, get() { return 0; }
+        });
+      }
+    })();` });
+    await androidContext.addInitScript({ content: initScript({}, false, TOKYO) });
+    const androidPage = await androidContext.newPage();
+    await androidPage.goto(url, { waitUntil: 'load' });
+    const androidGeometry = await androidPage.evaluate(() => {
+      const g = globalThis.__FP_GEOMETRY__;
+      return g ? {
+        corrected: g.corrected, platform: g.platform, reasons: g.reasons,
+        reported: g.reported, inner: [innerWidth, innerHeight],
+        outer: [outerWidth, outerHeight],
+        screen: [screen.width, screen.height],
+        avail: [screen.availWidth, screen.availHeight],
+        position: [screenX, screenY]
+      } : null;
+    });
+    const ar = androidGeometry && androidGeometry.reported;
+    check('Android WebView impossible geometry is corrected',
+      !!ar && androidGeometry.platform === 'android' && androidGeometry.corrected &&
+      ar.outerWidth > ar.innerWidth && ar.outerHeight > ar.innerHeight &&
+      ar.outerWidth <= ar.availWidth && ar.outerHeight <= ar.availHeight &&
+      ar.availWidth <= ar.screenWidth && ar.availHeight <= ar.screenHeight &&
+      ar.screenX >= 0 && ar.screenY >= 0 &&
+      ar.screenX + ar.outerWidth <= ar.screenWidth &&
+      ar.screenY + ar.outerHeight <= ar.screenHeight &&
+      androidGeometry.outer[0] === ar.outerWidth &&
+      androidGeometry.screen[0] === ar.screenWidth,
+      JSON.stringify(androidGeometry));
+  } finally {
+    await androidContext.close().catch(() => {});
+  }
+
+  const probeGpu = (target) => target.evaluate(async () => {
     let adapter = null;
     if (navigator.gpu) {
       try {
@@ -427,14 +505,24 @@ try {
     }
     return { adapter, webgl };
   });
-  if (gpu.adapter && !gpu.adapter.error) {
-    check('WebGPU and WebGL share one selected model',
-      gpu.webgl && gpu.adapter.description &&
-      gpu.webgl.renderer.includes(gpu.adapter.description) &&
-      gpu.adapter.vendor === 'google', JSON.stringify(gpu));
+  const plainPage = await browser.newPage();
+  await plainPage.goto(url, { waitUntil: 'load' });
+  const baselineGpu = await probeGpu(plainPage);
+  await plainPage.close();
+  const gpu = await probeGpu(page);
+  check('WebGL vendor and renderer stay native',
+    JSON.stringify(gpu.webgl) === JSON.stringify(baselineGpu.webgl),
+    JSON.stringify({ baselineGpu, gpu }));
+  if (baselineGpu.adapter && !baselineGpu.adapter.error) {
+    check('WebGPU adapter info stays native',
+      JSON.stringify(gpu.adapter) === JSON.stringify(baselineGpu.adapter),
+      JSON.stringify({ baselineGpu, gpu }));
   } else {
-    warn('WebGPU adapter unavailable; WebGPU consistency check skipped');
+    warn('WebGPU adapter unavailable; native comparison skipped');
   }
+  check('WebGL spoofing is absent from the userscript bundle',
+    !/installWebGLProtection|installWebGPUProtection/.test(
+      fs.readFileSync(new URL('../fp-guard.user.js', import.meta.url), 'utf8')));
 
   const frame = page.frames().find((f) => {
     try { return new URL(f.url()).hostname === 'b.example2.test'; } catch (e) { return false; }
@@ -471,10 +559,10 @@ try {
     nativeSpeech.voice.initialLang === '' &&
     nativeSpeech.voice.explicitLang === 'fr-FR'),
     JSON.stringify(nativeSpeech));
-  const legacyStored = await nativePage.evaluate(() => localStorage.getItem('languageSpoof'));
+  const defaultStored = await nativePage.evaluate(() => localStorage.getItem('languageSpoof'));
   await nativePage.evaluate(() => menu.open());
   await nativePage.getByRole('dialog').waitFor();
-  const legacyBefore = {
+  const defaultBefore = {
     ipSpoof: await nativePage.locator('#ipSpoof').isChecked(),
     languageSpoof: await nativePage.locator('#languageSpoof').isChecked()
   };
@@ -486,16 +574,57 @@ try {
   await nativePage.waitForTimeout(300);
   await nativePage.evaluate(() => menu.open());
   await nativePage.getByRole('dialog').waitFor();
-  const legacyAfter = {
+  const defaultAfter = {
     ipSpoof: await nativePage.locator('#ipSpoof').isChecked(),
     languageSpoof: await nativePage.locator('#languageSpoof').isChecked()
   };
-  check('legacy settings persist language off when timezone is enabled',
-    legacyStored === 'false' &&
-    legacyBefore.ipSpoof === false && legacyBefore.languageSpoof === false &&
-    legacyAfter.ipSpoof === true && legacyAfter.languageSpoof === false,
-    JSON.stringify({ legacyStored, legacyBefore, legacyAfter }));
+  check('language spoof stays off by default when timezone is enabled',
+    defaultStored === null &&
+    defaultBefore.ipSpoof === false && defaultBefore.languageSpoof === false &&
+    defaultAfter.ipSpoof === true && defaultAfter.languageSpoof === false,
+    JSON.stringify({ defaultStored, defaultBefore, defaultAfter }));
   await nativeContext.close();
+
+  const configContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  try {
+    await configContext.addInitScript({
+      content: initScript({}, true, TOKYO)
+        .replace('languageSpoof: false', 'languageSpoof: true')
+        .replace('uaPreset: 0', 'uaPreset: 1')
+    });
+    const configPage = await configContext.newPage();
+    await configPage.goto(url, { waitUntil: 'load' });
+    await configPage.waitForFunction(() => {
+      try { return JSON.parse(localStorage.getItem('profileState') || 'null')?.profile?.ip === '203.0.113.7'; }
+      catch (e) { return false; }
+    });
+    await configPage.reload({ waitUntil: 'load' });
+    await configPage.waitForTimeout(300);
+    const configState = await configPage.evaluate(() => ({
+      language: navigator.language, languages: Array.from(navigator.languages),
+      platform: navigator.platform, ua: navigator.userAgent
+    }));
+    check('top-level FP_CONFIG bool and numeric UA preset control settings',
+      configState.language === 'ja-JP' &&
+      configState.languages.join(',') === 'ja-JP,ja' &&
+      configState.platform === 'Win32' &&
+      configState.ua.includes('Windows NT 10.0; Win64; x64'),
+      JSON.stringify(configState));
+    await configPage.evaluate(() => {
+      localStorage.setItem('languageSpoof', 'false');
+      localStorage.setItem('uaPreset', JSON.stringify('mac'));
+    });
+    await configPage.reload({ waitUntil: 'load' });
+    await configPage.waitForTimeout(300);
+    const legacyIgnored = await configPage.evaluate(() => ({
+      language: navigator.language, platform: navigator.platform
+    }));
+    check('legacy per-option storage keys do not override FP_CONFIG',
+      legacyIgnored.language === 'ja-JP' && legacyIgnored.platform === 'Win32',
+      JSON.stringify(legacyIgnored));
+  } finally {
+    await configContext.close().catch(() => {});
+  }
 
   const readLocaleState = () => page.evaluate(async () => ({
     language: navigator.language,
@@ -509,10 +638,11 @@ try {
   await page.evaluate(() => menu.open());
   await page.getByRole('dialog').waitFor();
   check('panel exposes settings, profile and UA controls',
-    (await page.getByRole('checkbox').count()) === 10 &&
+    (await page.getByRole('checkbox').count()) === 11 &&
     (await page.locator('#uaPreset option').count()) === 4 &&
-    (await page.locator('#fixWindowSize').count()) === 0 &&
-    (await page.locator('#geometry').count()) === 0 &&
+    (await page.locator('#webgl').count()) === 0 &&
+    await page.locator('#fixWindowSize').isChecked() &&
+    await page.locator('#globalPrivacyControl').isChecked() &&
     (await page.locator('#profile-status').innerText()).includes('203.0.113.7') &&
     (await page.locator('#profile-status').innerText()).includes('Asia/Tokyo') &&
     (await page.locator('dialog').innerText()).includes('页面 Cookie'),

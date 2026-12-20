@@ -2,7 +2,7 @@
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
 // @version      0.7.8
-// @description  按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境。
+// @description  按顶级站点与出口 IP 保护 Canvas、Audio、字体、时区、语言、定位与窗口环境。
 // @match        http://*/*
 // @match        https://*/*
 // @match        file:///*
@@ -16,6 +16,38 @@
 // @grant        GM_xmlhttpRequest
 // @connect      ipwho.is
 // ==/UserScript==
+
+(() => {
+// ===== FP Guard 配置 =====
+// 修改后保存脚本并刷新页面生效。支持设置面板的浏览器中，面板保存的选项优先于此处的值。
+// 布尔项类型为 bool，取值 true 或 false。
+const FP_CONFIG = {
+  // 总开关（bool）
+  enabled: true,
+  // Canvas / OffscreenCanvas 指纹扰动（bool）
+  canvas: true,
+  // WebAudio 指纹扰动（bool）
+  audio: true,
+  // 字体列表与文本测量标准化（bool）
+  fonts: true,
+  // WebRTC 阻断（bool）
+  webrtc: true,
+  // 画布诊断统计（bool）
+  diag: false,
+  // 按出口 IP 设置时区与定位（bool）
+  ipSpoof: true,
+  // 按出口 IP 设置页面语言与语音合成音色（bool）
+  languageSpoof: false,
+  // 第三方帧 Cookie 脚本隔离（bool）
+  blockThirdPartyCookies: false,
+  // 检测到不可能的窗口尺寸关系时校正窗口与屏幕读数（bool）
+  fixWindowSize: true,
+  // 暴露 navigator.globalPrivacyControl 作为 GPC 禁止追踪信号（bool）
+  globalPrivacyControl: true,
+  // 浏览器标识预设（int）：0 跟随当前浏览器，1 Chrome / Windows，2 Chrome / macOS，3 Chrome / Linux
+  uaPreset: 0
+};
+
 /* tldts / tldts-core (MIT)
 Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
 
@@ -407,8 +439,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
   function install2(options2) {
     const G = options2 && options2.realm || globalThis;
-    const fallback = deriveKey2(options2);
-    const keyFor = () => fallback;
+    const fallback2 = deriveKey2(options2);
+    const keyFor = () => fallback2;
     const diag = options2 && options2.diag || null;
     const contexts = /* @__PURE__ */ new WeakMap();
     const kindOf = (value) => {
@@ -1980,509 +2012,438 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
-  // src/gpu.ts
-  var VENDOR_LABEL = {
-    nvidia: "NVIDIA",
-    amd: "AMD",
-    intel: "Intel",
-    apple: "Apple",
-    google: "Google",
-    microsoft: "Microsoft",
-    unknown: ""
+  // src/geometry.ts
+  var INSETS = {
+    win: { chromeWidth: 16, chromeHeight: 87, taskbar: 48, availTop: 0 },
+    mac: { chromeWidth: 0, chromeHeight: 87, taskbar: 70, availTop: 25 },
+    linux: { chromeWidth: 16, chromeHeight: 87, taskbar: 32, availTop: 0 },
+    android: { chromeWidth: 8, chromeHeight: 84, taskbar: 24, availTop: 0 }
   };
-  var VENDOR_PLAIN = {
-    nvidia: "NVIDIA Corporation",
-    amd: "AMD",
-    intel: "Intel Inc.",
-    apple: "Apple Inc.",
-    google: "Google Inc.",
-    microsoft: "Microsoft Corporation",
-    unknown: ""
-  };
-  function gpu(model, renderer, maxTexture) {
-    return { model, renderer, maxTexture };
-  }
-  var SWIFTSHADER_SUBZERO = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM8 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 8.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM9 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 9.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM10 = "ANGLE (Google, Vulkan 1.1.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM10_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM12 = "ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
-  var SWIFTSHADER_LLVM12_VK13 = "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 12.0.0) (0x0000C0DE)), SwiftShader driver)";
-  function swiftshaderModels(maxTexture) {
-    return [
-      gpu("SwiftShader Device (Subzero)", SWIFTSHADER_SUBZERO, maxTexture),
-      gpu("SwiftShader Device (LLVM 8.0.0)", SWIFTSHADER_LLVM8, maxTexture),
-      gpu("SwiftShader Device (LLVM 9.0.0)", SWIFTSHADER_LLVM9, maxTexture),
-      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10, maxTexture),
-      gpu("SwiftShader Device (LLVM 10.0.0)", SWIFTSHADER_LLVM10_VK13, maxTexture),
-      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12, maxTexture),
-      gpu("SwiftShader Device (LLVM 12.0.0)", SWIFTSHADER_LLVM12_VK13, maxTexture)
-    ];
-  }
-  var SWIFTSHADER_PROFILES = [
-    ...swiftshaderModels(8192),
-    ...swiftshaderModels(16384)
+  var SCREEN_CATALOG = [
+    [360, 640],
+    [360, 740],
+    [360, 800],
+    [375, 667],
+    [375, 812],
+    [390, 844],
+    [393, 852],
+    [412, 915],
+    [430, 932],
+    [480, 800],
+    [480, 854],
+    [540, 960],
+    [720, 1280],
+    [768, 1024],
+    [800, 1280],
+    [1080, 1920],
+    [1280, 720],
+    [1366, 768],
+    [1440, 900],
+    [1536, 864],
+    [1600, 900],
+    [1920, 1080],
+    [1920, 1200],
+    [2048, 1152],
+    [2560, 1440],
+    [2560, 1600],
+    [3440, 1440],
+    [3840, 2160],
+    [3840, 2400],
+    [5120, 2880]
   ];
-  var GPU_LIBRARY = {
-    win: {
-      nvidia: [
-        gpu("NVIDIA GeForce RTX 4090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 4080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 4070 Ti", "ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3090", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3080", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3070", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 3060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce RTX 2060", "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1660 SUPER", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1080 Ti", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1060 6GB", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 6GB Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 1650", "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("NVIDIA GeForce GTX 760", "ANGLE (NVIDIA, NVIDIA GeForce GTX 760 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("NVIDIA GeForce GTX 670", "ANGLE (NVIDIA, NVIDIA GeForce GTX 670 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("NVIDIA GeForce GTX 660", "ANGLE (NVIDIA, NVIDIA GeForce GTX 660 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      amd: [
-        gpu("AMD Radeon RX 7900 XTX", "ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 7800 XT", "ANGLE (AMD, AMD Radeon RX 7800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 7600", "ANGLE (AMD, AMD Radeon RX 7600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6900 XT", "ANGLE (AMD, AMD Radeon RX 6900 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6800 XT", "ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6700 XT", "ANGLE (AMD, AMD Radeon RX 6700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 6600", "ANGLE (AMD, AMD Radeon RX 6600 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 5700 XT", "ANGLE (AMD, AMD Radeon RX 5700 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 580", "ANGLE (AMD, AMD Radeon RX 580 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon RX 480", "ANGLE (AMD, AMD Radeon RX 480 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("AMD Radeon HD 7850", "ANGLE (AMD, AMD Radeon HD 7850 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("AMD Radeon HD 7770", "ANGLE (AMD, AMD Radeon HD 7770 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("AMD Radeon R7 360", "ANGLE (AMD, AMD Radeon R7 360 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      intel: [
-        gpu("Intel(R) UHD Graphics 630", "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) UHD Graphics 620", "ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) Iris(R) Xe Graphics", "ANGLE (Intel, Intel(R) Iris(R) Xe Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) Arc(TM) A770 Graphics", "ANGLE (Intel, Intel(R) Arc(TM) A770 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) HD Graphics 530", "ANGLE (Intel, Intel(R) HD Graphics 530 Direct3D11 vs_5_0 ps_5_0, D3D11)", 16384),
-        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("Intel(R) HD Graphics 3000", "ANGLE (Intel, Intel(R) HD Graphics 3000 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192),
-        gpu("Intel(R) HD Graphics 2500", "ANGLE (Intel, Intel(R) HD Graphics 2500 Direct3D11 vs_5_0 ps_5_0, D3D11)", 8192)
-      ],
-      google: SWIFTSHADER_PROFILES,
-      microsoft: [
-        gpu(
-          "Microsoft Basic Render Driver",
-          "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
-          16384
-        )
-      ]
-    },
-    mac: {
-      apple: [
-        gpu("Apple M1", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)", 16384),
-        gpu("Apple M1 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)", 16384),
-        gpu("Apple M1 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)", 16384),
-        gpu("Apple M1 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Ultra, Unspecified Version)", 16384),
-        gpu("Apple M2", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)", 16384),
-        gpu("Apple M2 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)", 16384),
-        gpu("Apple M2 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)", 16384),
-        gpu("Apple M2 Ultra", "ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Ultra, Unspecified Version)", 16384),
-        gpu("Apple M3", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)", 16384),
-        gpu("Apple M3 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)", 16384),
-        gpu("Apple M3 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)", 16384),
-        gpu("Apple M4", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)", 16384),
-        gpu("Apple M4 Pro", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)", 16384),
-        gpu("Apple M4 Max", "ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)", 16384)
-      ],
-      intel: [
-        gpu("Intel(R) Iris(TM) Plus Graphics 640", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 640, OpenGL 4.1)", 16384),
-        gpu("Intel(R) Iris(TM) Plus Graphics 655", "ANGLE (Intel, Intel(R) Iris(TM) Plus Graphics 655, OpenGL 4.1)", 16384),
-        gpu("Intel(R) Iris(TM) Pro Graphics 580", "ANGLE (Intel, Intel(R) Iris(TM) Pro Graphics 580, OpenGL 4.1)", 16384),
-        gpu("Intel(R) HD Graphics 4000", "ANGLE (Intel, Intel(R) HD Graphics 4000, OpenGL 4.1)", 8192),
-        gpu("Intel(R) HD Graphics 5000", "ANGLE (Intel, Intel(R) HD Graphics 5000, OpenGL 4.1)", 8192),
-        gpu("Intel(R) Iris(TM) Graphics 5100", "ANGLE (Intel, Intel(R) Iris(TM) Graphics 5100, OpenGL 4.1)", 8192)
-      ],
-      amd: [
-        gpu("AMD Radeon Pro 5500M", "ANGLE (AMD, AMD Radeon Pro 5500M, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 5600M", "ANGLE (AMD, AMD Radeon Pro 5600M, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 5700 XT", "ANGLE (AMD, AMD Radeon Pro 5700 XT, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro Vega 20", "ANGLE (AMD, AMD Radeon Pro Vega 20, OpenGL 4.1)", 16384),
-        gpu("AMD Radeon Pro 450", "ANGLE (AMD, AMD Radeon Pro 450, OpenGL 4.1)", 8192),
-        gpu("AMD Radeon Pro 455", "ANGLE (AMD, AMD Radeon Pro 455, OpenGL 4.1)", 8192),
-        gpu("AMD Radeon Pro 460", "ANGLE (AMD, AMD Radeon Pro 460, OpenGL 4.1)", 8192)
-      ],
-      google: SWIFTSHADER_PROFILES
-    },
-    linux: {
-      intel: [
-        gpu(
-          "Intel(R) UHD Graphics 620",
-          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) UHD Graphics 630",
-          "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) Iris(R) Xe Graphics",
-          "ANGLE (Intel, Mesa Intel(R) Iris(R) Xe Graphics (TGL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) Graphics",
-          "ANGLE (Intel, Mesa Intel(R) Graphics (ADL GT2), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "Intel(R) HD Graphics 4000",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 4000 (IVB GT2), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "Intel(R) HD Graphics 530",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "Intel(R) HD Graphics 5500",
-          "ANGLE (Intel, Mesa Intel(R) HD Graphics 5500 (BDW GT2), OpenGL 4.6)",
-          8192
-        )
-      ],
-      amd: [
-        gpu(
-          "AMD Radeon RX 6600",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6600 (radeonsi, navi23, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 6700 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6700 XT (radeonsi, navi22, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 6800 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 6800 XT (radeonsi, navi21, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 5700 XT",
-          "ANGLE (AMD, Mesa AMD Radeon RX 5700 XT (radeonsi, navi10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon RX 580",
-          "ANGLE (AMD, Mesa AMD Radeon RX 580 (radeonsi, polaris10, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "AMD Radeon R7 360",
-          "ANGLE (AMD, Mesa AMD Radeon R7 360 (radeonsi, bonaire, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "AMD Radeon HD 7750",
-          "ANGLE (AMD, Mesa AMD Radeon HD 7750 (radeonsi, verde, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "AMD Radeon R9 270",
-          "ANGLE (AMD, Mesa AMD Radeon R9 270 (radeonsi, pitcairn, LLVM 17.0.6, DRM 3.54, 6.6.0), OpenGL 4.6)",
-          8192
-        )
-      ],
-      nvidia: [
-        gpu(
-          "NVIDIA GeForce RTX 3060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3070",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (nvidia-0x2484), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3080",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (nvidia-0x2206), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 2060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (nvidia-0x1f08), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 1660 SUPER",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (nvidia-0x21c4), OpenGL 4.6)",
-          16384
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 1050 Ti",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (nvidia-0x1c82), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 960",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 960 (nvidia-0x1401), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce GTX 750 Ti",
-          "ANGLE (NVIDIA, NVIDIA GeForce GTX 750 Ti (nvidia-0x1380), OpenGL 4.6)",
-          8192
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 4090",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (nvidia-0x2684), OpenGL 4.6)",
-          32768
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3090",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (nvidia-0x2204), OpenGL 4.6)",
-          32768
-        ),
-        gpu(
-          "NVIDIA GeForce RTX 3060",
-          "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (nvidia-0x2504), OpenGL 4.6)",
-          32768
-        )
-      ],
-      google: SWIFTSHADER_PROFILES
+  var installed = /* @__PURE__ */ new WeakSet();
+  var states = /* @__PURE__ */ new WeakMap();
+  function findDescriptor(obj, prop) {
+    let current = obj;
+    while (current) {
+      const desc = Object.getOwnPropertyDescriptor(current, prop);
+      if (desc) return { owner: current, desc };
+      current = Object.getPrototypeOf(current);
     }
-  };
-  function detectBrand(vendor, renderer) {
-    const text = (vendor + " " + renderer).toLowerCase();
-    if (/swiftshader|llvmpipe|softpipe/.test(text)) return "google";
-    if (/google inc\.\s*\(google(?: inc\.?)?\)/.test(text)) return "google";
-    if (/^\s*google\s*$/.test(String(vendor || "").toLowerCase())) return "google";
-    if (/^\s*apple\s*$/.test(String(vendor || "").toLowerCase())) return "apple";
-    if (/nvidia/.test(text)) return "nvidia";
-    if (/advanced micro devices|\bamd\b|radeon|\bati\b/.test(text)) return "amd";
-    if (/\bintel\b/.test(text)) return "intel";
-    if (/\bapple\b/.test(text)) return "apple";
-    if (/\bmicrosoft\b|basic render driver|\bwarp\b/.test(text)) return "microsoft";
-    return "unknown";
+    return null;
   }
-  function makeVendor(nativeVendor, brand) {
-    const label = VENDOR_LABEL[brand];
-    if (!label) return nativeVendor;
-    const nativeText = String(nativeVendor || "");
-    const parenthetical = /\(([^()]*)\)\s*$/.exec(nativeText);
-    const brandText = parenthetical ? parenthetical[1] : nativeText;
-    if (brandText.toLowerCase().indexOf(label.toLowerCase()) !== -1) {
-      return nativeVendor;
+  function readerFor(obj, prop, thisArg) {
+    const found = findDescriptor(obj, prop);
+    if (!found) return null;
+    const { owner, desc } = found;
+    if (typeof desc.get === "function") {
+      const getter = desc.get;
+      return { owner, prop, desc, read: () => getter.call(thisArg) };
     }
-    const angle = /^(\s*[^(]+?)\s*\([^()]*\)\s*$/.exec(nativeVendor || "");
-    if (angle && /google/i.test(angle[1])) {
-      return angle[1].trim() + " (" + label + ")";
+    if ("value" in desc) {
+      const value = desc.value;
+      return { owner, prop, desc, read: () => value };
     }
-    const plain = VENDOR_PLAIN[brand];
-    return plain || nativeVendor;
+    return null;
   }
-  function normalizeModel(value) {
-    let text = String(value || "").trim();
-    const angle = /^ANGLE\s*\(\s*[^,]+,\s*([\s\S]+?)\s*,\s*[^,]+\)\s*$/i.exec(text);
-    if (angle) text = angle[1];
-    text = text.replace(/^ANGLE\s+Metal\s+Renderer:\s*/i, "");
-    text = text.replace(/\s+Direct3D(?:8|9|10|11|12)\b[\s\S]*$/i, "");
-    text = text.replace(/\s*\((?:radeonsi|nvidia-0x[0-9a-f]+)[^)]*\)\s*$/i, "");
-    text = text.replace(
-      /\s*\((?:KBL|CFL|SKL|IVB|TGL|ADL|RKL|JSL|EHL|HSW|BDW|ICL|DG1|MTL|ARL)\s+GT\d\)\s*$/i,
-      ""
-    );
-    text = text.replace(/^Mesa\s+/i, "");
-    const swiftshader = /SwiftShader Device \(([^)]+)\)/i.exec(text);
-    if (swiftshader) text = "SwiftShader Device " + swiftshader[1];
-    return text.replace(/\s+/g, " ").trim().toLowerCase();
+  function num(value, fallback2) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : fallback2;
   }
-  function selectIndex(key, label, count) {
-    if (count <= 0) return -1;
-    const digest = hmacSha256(key, label);
-    return readUint32BE(digest, 0) % count;
+  function isGeometryPlatform(value) {
+    return value === "win" || value === "mac" || value === "linux" || value === "android";
   }
-  var probeFactories = /* @__PURE__ */ new WeakMap();
-  var probedRealms = /* @__PURE__ */ new WeakMap();
-  var state2 = null;
-  function sameBytes(a, b) {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
-  function configureGpuState(options2) {
-    const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
-    const platform = options2 && (options2.platform === "win" || options2.platform === "mac" || options2.platform === "linux") ? options2.platform : "linux";
-    const key = hmacSha256(seed, "fp-guard/gpu/selection-v1");
-    if (state2 && state2.platform === platform && sameBytes(state2.key, key)) return;
-    state2 = { key, platform, resolved: false, profile: null };
-  }
-  function gpuProfileFor(native) {
-    const current = state2;
-    if (!current) return null;
-    if (current.resolved) return current.profile;
-    if (!native || !Number.isFinite(native.maxTexture) || native.maxTexture <= 0) return null;
-    const text = [native.vendor, native.renderer, native.model || ""].join(" ");
-    const brand = detectBrand(native.vendor, text);
-    if (brand === "unknown") return null;
-    const models = (GPU_LIBRARY[current.platform] || {})[brand];
-    if (!models || !models.length) return null;
-    const nativeModel = normalizeModel(native.model || native.renderer);
-    const candidates = models.filter((entry) => entry.maxTexture === native.maxTexture && (!native.renderer || entry.renderer !== native.renderer) && normalizeModel(entry.model) !== nativeModel);
-    if (!candidates.length) return null;
-    const label = "gpu|" + current.platform + "|" + brand + "|" + native.maxTexture;
-    const index = selectIndex(current.key, label, candidates.length);
-    if (index < 0) return null;
-    const selected = candidates[index];
-    let vendor;
-    if (native.source === "webgpu" || !/[()]/.test(String(native.vendor || ""))) {
-      vendor = "Google Inc. (" + VENDOR_LABEL[brand] + ")";
-    } else {
-      vendor = makeVendor(native.vendor, brand);
-    }
-    const profile = {
-      brand,
-      vendor,
-      renderer: selected.renderer,
-      model: selected.model,
-      maxTexture: selected.maxTexture,
-      webgpu: webgpuIdentity(selected, brand)
-    };
-    current.profile = profile;
-    current.resolved = true;
-    return profile;
-  }
-  function currentGpuProfile() {
-    return state2 && state2.resolved ? state2.profile : null;
-  }
-  function architectureOf(model, brand) {
-    const name = model.toLowerCase();
-    if (brand === "nvidia") {
-      if (/rtx 40/.test(name)) return "ada";
-      if (/rtx 30/.test(name)) return "ampere";
-      if (/rtx 20|gtx 16/.test(name)) return "turing";
-      if (/gtx 10/.test(name)) return "pascal";
-      if (/gtx 9/.test(name)) return "maxwell";
-      if (/gtx 7/.test(name)) return "kepler";
-    } else if (brand === "amd") {
-      if (/rx 7|7\d{3}/.test(name)) return "rdna-3";
-      if (/rx 6/.test(name)) return "rdna-2";
-      if (/rx 5/.test(name)) return "rdna";
-      if (/rx 4|rx 580/.test(name)) return "gcn-4";
-      if (/hd 7|hd 7750|r7 360|r9 270/.test(name)) return "gcn-1";
-      if (/radeon pro/.test(name)) return "gcn-4";
-    } else if (brand === "intel") {
-      if (/arc/.test(name)) return "xe-hpg";
-      if (/iris.*xe|\(tm\) graphics|adl/.test(name)) return "gen-12lp";
-      if (/uhd|hd graphics 5/.test(name)) return "gen-9";
-      if (/hd graphics 4000|5000/.test(name)) return "gen-7";
-      if (/hd graphics 3000|2500/.test(name)) return "gen-6";
-    } else if (brand === "apple") {
-      const match = /m([1-4])/.exec(name);
-      if (match) return "apple-m" + match[1];
-    } else if (brand === "google") {
-      return "swiftshader";
-    }
-    return "";
-  }
-  function deviceOf(renderer) {
-    const match = /(0x[0-9a-f]{4,8})/i.exec(renderer);
-    return match ? match[1].toLowerCase() : "";
-  }
-  function webgpuIdentity(entry, brand) {
-    const vendorMap = {
-      nvidia: "nvidia",
-      amd: "amd",
-      intel: "intel",
-      apple: "apple",
-      google: "google",
-      microsoft: "microsoft",
-      unknown: ""
-    };
-    return {
-      vendor: vendorMap[brand],
-      architecture: architectureOf(entry.model, brand),
-      device: deviceOf(entry.renderer),
-      description: entry.model
-    };
-  }
-  function prepareGpuProbe(G) {
-    if (!G || probeFactories.has(G)) return;
+  function installGeometryProtection(options2) {
+    const G = options2 && options2.realm || globalThis;
+    if (!G || installed.has(G)) return;
     try {
-      const proto = G.WebGL2RenderingContext && G.WebGL2RenderingContext.prototype || G.WebGLRenderingContext && G.WebGLRenderingContext.prototype;
-      if (!proto || typeof proto.getParameter !== "function" || typeof proto.getExtension !== "function") return;
-      probeFactories.set(G, {
-        create: G.document && typeof G.document.createElement === "function" ? G.document.createElement.bind(G.document) : void 0,
-        Offscreen: G.OffscreenCanvas,
-        getParameter: proto.getParameter,
-        getExtension: proto.getExtension
+      install4(G, options2 || {});
+      installed.add(G);
+    } catch (e) {
+    }
+  }
+  function install4(G, options2) {
+    const platform = isGeometryPlatform(options2.platform) ? options2.platform : "linux";
+    const opts = { ...options2, platform };
+    states.set(G, { options: opts });
+    let frameTop = null;
+    try {
+      if (G.top && G.top !== G) frameTop = G.top;
+    } catch (e) {
+    }
+    const doc = G.document;
+    const screenObj = G.screen;
+    const winReaders = {};
+    for (const prop of [
+      "innerWidth",
+      "innerHeight",
+      "outerWidth",
+      "outerHeight",
+      "screenX",
+      "screenY",
+      "devicePixelRatio"
+    ]) {
+      winReaders[prop] = readerFor(G, prop, G);
+    }
+    const screenProto = G.Screen && G.Screen.prototype;
+    const screenOwners = {};
+    for (const prop of ["width", "height", "availWidth", "availHeight", "availLeft", "availTop"]) {
+      screenOwners[prop] = readerFor(screenProto || screenObj, prop, screenObj);
+    }
+    function read(reader, fallback2) {
+      try {
+        return reader ? num(reader.read(), fallback2) : fallback2;
+      } catch (e) {
+        return fallback2;
+      }
+    }
+    function readNative() {
+      let fullscreen = false;
+      try {
+        fullscreen = !!(doc && doc.fullscreenElement);
+      } catch (e) {
+      }
+      return {
+        innerWidth: Math.round(read(winReaders.innerWidth, 0)),
+        innerHeight: Math.round(read(winReaders.innerHeight, 0)),
+        outerWidth: Math.round(read(winReaders.outerWidth, 0)),
+        outerHeight: Math.round(read(winReaders.outerHeight, 0)),
+        screenX: Math.round(read(winReaders.screenX, 0)),
+        screenY: Math.round(read(winReaders.screenY, 0)),
+        screenWidth: Math.round(read(screenOwners.width, 0)),
+        screenHeight: Math.round(read(screenOwners.height, 0)),
+        availWidth: Math.round(read(screenOwners.availWidth, 0)),
+        availHeight: Math.round(read(screenOwners.availHeight, 0)),
+        availLeft: Math.round(read(screenOwners.availLeft, 0)),
+        availTop: Math.round(read(screenOwners.availTop, 0)),
+        devicePixelRatio: read(winReaders.devicePixelRatio, 1) || 1,
+        fullscreen
+      };
+    }
+    function validate(n) {
+      const reasons = [];
+      if (!(n.screenWidth > 0) || !(n.screenHeight > 0)) reasons.push("screen-invalid");
+      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) reasons.push("viewport-invalid");
+      if (!(n.outerWidth > 0) || !(n.outerHeight > 0)) reasons.push("outer-invalid");
+      if (!(n.availWidth > 0) || !(n.availHeight > 0)) reasons.push("avail-invalid");
+      if (n.availWidth > n.screenWidth || n.availHeight > n.screenHeight) {
+        reasons.push("avail-exceeds-screen");
+      }
+      if (n.availLeft < 0 || n.availTop < 0) reasons.push("avail-origin-invalid");
+      if (n.innerWidth > n.screenWidth || n.innerHeight > n.screenHeight) {
+        reasons.push("viewport-exceeds-screen");
+      }
+      if (!n.fullscreen) {
+        if (platform === "mac") {
+          if (n.outerHeight <= n.innerHeight) reasons.push("outer-not-taller");
+        } else if (n.outerWidth <= n.innerWidth || n.outerHeight <= n.innerHeight) {
+          reasons.push("outer-not-larger");
+        }
+        if (n.outerWidth === n.innerWidth && n.outerHeight === n.innerHeight) {
+          reasons.push("inner-equals-outer");
+        }
+      }
+      if (!n.fullscreen && (n.outerWidth > n.availWidth || n.outerHeight > n.availHeight)) {
+        reasons.push("window-exceeds-avail");
+      }
+      if (n.screenX < 0 || n.screenY < 0 || n.screenX + n.outerWidth > n.screenWidth || n.screenY + n.outerHeight > n.screenHeight) {
+        reasons.push("position-out-of-screen");
+      }
+      if (!n.fullscreen && n.availWidth === n.screenWidth && n.availHeight === n.screenHeight) {
+        reasons.push("avail-equals-screen");
+      }
+      return reasons;
+    }
+    function derive(n) {
+      if (!(n.innerWidth > 0) || !(n.innerHeight > 0)) {
+        return { ...n, platform, corrected: false };
+      }
+      const insets = INSETS[platform];
+      const force = !!opts.force;
+      let outerWidth = n.innerWidth;
+      let outerHeight = n.innerHeight;
+      if (!n.fullscreen) {
+        const nativeCw = n.outerWidth - n.innerWidth;
+        const nativeCh = n.outerHeight - n.innerHeight;
+        const nativeInsetsOk = nativeCw >= 0 && nativeCw <= 64 && nativeCh >= 40 && nativeCh <= 200;
+        let cw = force ? insets.chromeWidth : nativeInsetsOk ? nativeCw : insets.chromeWidth;
+        let ch = force ? insets.chromeHeight : nativeInsetsOk ? nativeCh : insets.chromeHeight;
+        if (platform !== "mac" && cw < 2) cw = insets.chromeWidth;
+        if (ch < 40) ch = insets.chromeHeight;
+        outerWidth = Math.max(1, n.innerWidth + cw);
+        outerHeight = Math.max(1, n.innerHeight + ch);
+      }
+      let sw = n.screenWidth;
+      let sh = n.screenHeight;
+      const needH = n.fullscreen ? outerHeight : outerHeight + insets.availTop + insets.taskbar;
+      const screenFits = sw > 0 && sh > 0 && sw <= 2e4 && sh <= 2e4 && sw >= outerWidth && sh >= needH;
+      if (!screenFits || !n.fullscreen && (sw <= 0 || sh <= 0)) {
+        const found = SCREEN_CATALOG.find(([candidateW, candidateH]) => candidateW >= outerWidth && candidateH >= needH);
+        if (found) {
+          sw = found[0];
+          sh = found[1];
+        } else {
+          sw = Math.ceil((outerWidth + 160) / 160) * 160;
+          sh = Math.ceil((needH + 120) / 90) * 90;
+        }
+      }
+      const availLeft = 0;
+      const availTop = n.fullscreen ? 0 : insets.availTop;
+      let availWidth = n.fullscreen ? sw : Math.max(sw, outerWidth);
+      let availHeight = n.fullscreen ? sh : Math.max(insets.availTop + outerHeight, sh - insets.taskbar);
+      if (!n.fullscreen) {
+        if (availWidth > sw) sw = availWidth;
+        if (availHeight > sh) sh = availHeight;
+        if (availWidth === sw && availHeight === sh && sh - insets.taskbar >= outerHeight) {
+          availHeight = sh - insets.taskbar;
+        }
+      }
+      const screenX = n.fullscreen ? 0 : Math.max(availLeft, availLeft + Math.floor((availWidth - outerWidth) / 2));
+      const screenY = n.fullscreen ? 0 : Math.max(availTop, availTop + Math.floor((availHeight - outerHeight) / 2));
+      return {
+        ...n,
+        platform,
+        outerWidth,
+        outerHeight,
+        screenWidth: sw,
+        screenHeight: sh,
+        availWidth,
+        availHeight,
+        availLeft,
+        availTop,
+        screenX,
+        screenY,
+        corrected: true
+      };
+    }
+    function snapshot() {
+      const native = readNative();
+      const reasons = validate(native);
+      const forced = !!opts.force;
+      const corrected = reasons.length > 0 || forced;
+      const reported2 = corrected ? derive(native) : { ...native, platform, corrected: false };
+      if (corrected) reported2.corrected = true;
+      return { native, reported: reported2, reasons: forced ? [...reasons, "platform-preset"] : reasons, forced };
+    }
+    function topReported() {
+      if (!frameTop) return null;
+      try {
+        const geo = frameTop.__FP_GEOMETRY__;
+        if (geo && geo.reported && typeof geo.reported.outerWidth === "number") {
+          return { ...geo.reported };
+        }
+      } catch (e) {
+      }
+      return null;
+    }
+    function reported() {
+      return topReported() || snapshot().reported;
+    }
+    function patchReader(reader, getter) {
+      if (!reader) return;
+      const { owner, prop, desc } = reader;
+      try {
+        if (desc.configurable === false) return;
+        if (typeof desc.get === "function") {
+          const original = desc.get;
+          const wrapped = new Proxy(original, {
+            apply(target, thisArg, args) {
+              const nativeValue = Reflect.apply(target, thisArg, args);
+              if (typeof nativeValue !== "number" || !Number.isFinite(nativeValue)) return nativeValue;
+              return getter(reported());
+            }
+          });
+          Object.defineProperty(owner, prop, { ...desc, get: wrapped });
+          return;
+        }
+        if ("value" in desc) {
+          Object.defineProperty(owner, prop, {
+            configurable: true,
+            enumerable: desc.enumerable,
+            get() {
+              return getter(reported());
+            }
+          });
+        }
+      } catch (e) {
+      }
+    }
+    patchReader(winReaders.outerWidth, (s) => s.outerWidth);
+    patchReader(winReaders.outerHeight, (s) => s.outerHeight);
+    patchReader(winReaders.screenX, (s) => s.screenX);
+    patchReader(winReaders.screenY, (s) => s.screenY);
+    if (screenProto) {
+      patchReader(screenOwners.width, (s) => s.screenWidth);
+      patchReader(screenOwners.height, (s) => s.screenHeight);
+      patchReader(screenOwners.availWidth, (s) => s.availWidth);
+      patchReader(screenOwners.availHeight, (s) => s.availHeight);
+      patchReader(screenOwners.availLeft, (s) => s.availLeft);
+      patchReader(screenOwners.availTop, (s) => s.availTop);
+    }
+    function evaluateDeviceQuery(query, s) {
+      const text = String(query || "").trim();
+      if (!text || /,|\bnot\b|\bonly\b/i.test(text)) return null;
+      const parts = text.split(/\s+and\s+/i);
+      let matchedAny = false;
+      for (const raw of parts) {
+        const match = /^\(\s*(min-|max-)?device-(width|height)\s*:\s*([\d.]+)px\s*\)$/i.exec(raw.trim());
+        if (!match) return null;
+        matchedAny = true;
+        const actual = match[2].toLowerCase() === "width" ? s.screenWidth : s.screenHeight;
+        const expected = Number(match[3]);
+        if (!Number.isFinite(expected)) return null;
+        const mode = (match[1] || "").toLowerCase();
+        if (mode === "min-" && actual < expected) return false;
+        if (mode === "max-" && actual > expected) return false;
+        if (!mode && actual !== expected) return false;
+      }
+      return matchedAny ? true : null;
+    }
+    function fakeMediaQuery(query, matches) {
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener() {
+        },
+        removeListener() {
+        },
+        addEventListener() {
+        },
+        removeEventListener() {
+        },
+        dispatchEvent() {
+          return false;
+        }
+      };
+    }
+    const nativeMatchMedia = G.matchMedia;
+    if (typeof nativeMatchMedia === "function") {
+      try {
+        G.matchMedia = new Proxy(nativeMatchMedia, {
+          apply(target, thisArg, args) {
+            try {
+              const query = args[0];
+              if (typeof query === "string" && /device-(?:width|height)/i.test(query)) {
+                const outcome = evaluateDeviceQuery(query, reported());
+                if (outcome !== null) return fakeMediaQuery(query, outcome);
+              }
+            } catch (e) {
+            }
+            return Reflect.apply(target, thisArg, args);
+          }
+        });
+      } catch (e) {
+      }
+    }
+    try {
+      Object.defineProperty(G, "__FP_GEOMETRY__", {
+        configurable: true,
+        enumerable: false,
+        get() {
+          const snap = snapshot();
+          const shared = topReported();
+          const next = shared ? {
+            platform: shared.platform,
+            corrected: shared.corrected,
+            forced: snap.forced,
+            reasons: ["top-frame"],
+            native: { ...snap.native },
+            reported: { ...shared }
+          } : {
+            platform: snap.reported.platform,
+            corrected: snap.reported.corrected,
+            forced: snap.forced,
+            reasons: snap.reasons,
+            native: { ...snap.native },
+            reported: { ...snap.reported }
+          };
+          return next;
+        }
       });
     } catch (e) {
     }
   }
-  function probeNativeGpu(G) {
-    if (probedRealms.has(G)) return probedRealms.get(G) || null;
-    let result = null;
-    try {
-      const factory = probeFactories.get(G);
-      if (factory) {
-        let canvas = null;
-        try {
-          if (factory.Offscreen) canvas = new factory.Offscreen(1, 1);
-          else if (factory.create) canvas = factory.create("canvas");
-        } catch (e) {
-        }
-        if (canvas) {
-          canvas.width = 1;
-          canvas.height = 1;
-          let gl = null;
-          try {
-            gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
-          } catch (e) {
-          }
-          if (gl) {
-            try {
-              const ext = Reflect.apply(factory.getExtension, gl, ["WEBGL_debug_renderer_info"]);
-              if (ext) {
-                const vendor = Reflect.apply(factory.getParameter, gl, [37445]);
-                const renderer = Reflect.apply(factory.getParameter, gl, [37446]);
-                const maxTexture = Reflect.apply(factory.getParameter, gl, [3379]);
-                if (typeof vendor === "string" && vendor && typeof renderer === "string" && renderer && typeof maxTexture === "number" && maxTexture > 0) {
-                  result = { vendor, renderer, maxTexture, source: "webgl" };
-                }
-              }
-            } catch (e) {
-            }
-            try {
-              const lose = Reflect.apply(factory.getExtension, gl, ["WEBGL_lose_context"]);
-              if (lose) lose.loseContext();
-            } catch (e) {
-            }
-          }
-        }
+
+  // src/gpc.ts
+  function applyGlobalPrivacyControl(G) {
+    if (!G) return;
+    const fallbackProps = ["doNotTrack", "cookieEnabled", "onLine", "hardwareConcurrency"];
+    const wrap = (getter) => new Proxy(getter, {
+      apply(target, thisArg, args) {
+        Reflect.apply(target, thisArg, args);
+        return true;
+      },
+      get(target, prop, receiver) {
+        if (prop === "name") return "get globalPrivacyControl";
+        return Reflect.get(target, prop, receiver);
       }
-    } catch (e) {
-    }
-    probedRealms.set(G, result);
-    return result;
+    });
+    const patch = (proto) => {
+      if (!proto) return;
+      try {
+        const desc = Object.getOwnPropertyDescriptor(proto, "globalPrivacyControl");
+        if (desc && desc.configurable === false) return;
+        if (desc && typeof desc.get === "function") {
+          Object.defineProperty(proto, "globalPrivacyControl", {
+            configurable: true,
+            enumerable: desc.enumerable,
+            get: wrap(desc.get)
+          });
+          return;
+        }
+        for (const prop of fallbackProps) {
+          const fallback2 = Object.getOwnPropertyDescriptor(proto, prop);
+          if (!fallback2 || fallback2.configurable === false || typeof fallback2.get !== "function") {
+            continue;
+          }
+          Object.defineProperty(proto, "globalPrivacyControl", {
+            configurable: true,
+            enumerable: true,
+            get: wrap(fallback2.get)
+          });
+          return;
+        }
+      } catch (e) {
+      }
+    };
+    patch(G.Navigator && G.Navigator.prototype);
+    patch(G.WorkerNavigator && G.WorkerNavigator.prototype);
   }
-  function gpuInfoFromWebGPU(adapterInfo, limits) {
+  function installGlobalPrivacyControl(G) {
     try {
-      const vendor = String(adapterInfo && adapterInfo.vendor || "");
-      const description = String(adapterInfo && adapterInfo.description || "");
-      const architecture = String(adapterInfo && adapterInfo.architecture || "");
-      const device = String(adapterInfo && adapterInfo.device || "");
-      const renderer = [description, architecture, device].filter(Boolean).join(" ");
-      if (!vendor && !renderer) return null;
-      let maxTexture = Number(limits && limits.maxTextureDimension2D);
-      if (!Number.isFinite(maxTexture) || maxTexture <= 0) maxTexture = 16384;
-      if (maxTexture > 16384) maxTexture = 32768;
-      else if (maxTexture > 8192 && maxTexture < 16384) maxTexture = 8192;
-      else if (maxTexture <= 8192) maxTexture = 8192;
-      return { vendor, renderer, model: renderer, maxTexture, source: "webgpu" };
+      applyGlobalPrivacyControl(G);
     } catch (e) {
-      return null;
     }
   }
 
@@ -2614,14 +2575,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         if (!offsets.includes(offset)) offsets.push(offset);
       }
       const valid = [];
-      const fallback = [];
+      const fallback2 = [];
       for (const offset of offsets) {
         const stamp = guess - offset;
-        fallback.push(stamp);
+        fallback2.push(stamp);
         if (offsetMs(stamp) === offset) valid.push(stamp);
       }
       if (valid.length > 0) return Math.min(...valid);
-      return Math.max(...fallback);
+      return Math.max(...fallback2);
     }
     function parseLocalString(value) {
       const match = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
@@ -3387,7 +3348,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       return false;
     }
   }
-  function install4(G, locale, platform, seed) {
+  function install5(G, locale, platform, seed) {
     const SynthCtor = G.SpeechSynthesis;
     const VoiceProto = G.SpeechSynthesisVoice && G.SpeechSynthesisVoice.prototype;
     const UtteranceCtor = G.SpeechSynthesisUtterance;
@@ -3618,7 +3579,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     const platform = resolvePlatform2(realm, options2 ? options2.platform : void 0);
     const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : null;
     try {
-      install4(realm, locale, platform, seed);
+      install5(realm, locale, platform, seed);
       installedRealms6.add(realm);
     } catch (e) {
     }
@@ -3628,14 +3589,24 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   var SESSION_KEY_LEN = 32;
   var SITE_HKDF_SALT = "fpguard-site-v1";
   var DAY = 864e5;
+  function readStoredRoot() {
+    try {
+      return GM_getValue("root", null);
+    } catch (e) {
+      return null;
+    }
+  }
   function rotateRoot() {
     const seed = bytesToHex(crypto.getRandomValues(new Uint8Array(SESSION_KEY_LEN)));
     const root = { created: Date.now(), seed };
-    GM_setValue("root", root);
+    try {
+      GM_setValue("root", root);
+    } catch (e) {
+    }
     return root;
   }
   function loadSession() {
-    let root = GM_getValue("root", null);
+    let root = readStoredRoot();
     if (!Number.isSafeInteger(root?.created) || root.created <= 0 || root.created > Date.now() || typeof root.seed !== "string" || !/^[a-f0-9]{64}$/.test(root.seed)) {
       root = rotateRoot();
     }
@@ -3649,7 +3620,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       siteKey,
       canvas: hmacSha256(siteKey, "canvas"),
       audio: hmacSha256(siteKey, "audio"),
-      webgl: hmacSha256(siteKey, "webgl"),
       fonts: hmacSha256(siteKey, "fonts"),
       speech: hmacSha256(siteKey, "speech")
     };
@@ -3672,7 +3642,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return "linux";
   }
 
-  // node_modules/tldts-core/dist/es6/src/domain.js
+  // ../../../node_modules/tldts-core/dist/es6/src/domain.js
   function shareSameDomainSuffix(hostname, vhost) {
     if (hostname.endsWith(vhost)) {
       return hostname.length === vhost.length || hostname[hostname.length - vhost.length - 1] === ".";
@@ -3714,12 +3684,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     );
   }
 
-  // node_modules/tldts-core/dist/es6/src/domain-without-suffix.js
+  // ../../../node_modules/tldts-core/dist/es6/src/domain-without-suffix.js
   function getDomainWithoutSuffix(domain, suffix) {
     return domain.slice(0, -suffix.length - 1);
   }
 
-  // node_modules/tldts-core/dist/es6/src/extract-hostname.js
+  // ../../../node_modules/tldts-core/dist/es6/src/extract-hostname.js
   function extractHostname(url, urlIsValidHostname) {
     let start = 0;
     let end = url.length;
@@ -3809,7 +3779,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return hostname;
   }
 
-  // node_modules/tldts-core/dist/es6/src/is-ip.js
+  // ../../../node_modules/tldts-core/dist/es6/src/is-ip.js
   function isProbablyIpv4(hostname) {
     if (hostname.length < 7) {
       return false;
@@ -3857,7 +3827,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return isProbablyIpv6(hostname) || isProbablyIpv4(hostname);
   }
 
-  // node_modules/tldts-core/dist/es6/src/is-valid.js
+  // ../../../node_modules/tldts-core/dist/es6/src/is-valid.js
   function isValidAscii(code) {
     return code >= 97 && code <= 122 || code >= 48 && code <= 57 || code > 127;
   }
@@ -3906,7 +3876,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     );
   }
 
-  // node_modules/tldts-core/dist/es6/src/options.js
+  // ../../../node_modules/tldts-core/dist/es6/src/options.js
   function setDefaultsImpl({ allowIcannDomains = true, allowPrivateDomains = false, detectIp = true, extractHostname: extractHostname2 = true, mixedInputs = true, validHosts = null, validateHostname = true }) {
     return {
       allowIcannDomains,
@@ -3932,7 +3902,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     );
   }
 
-  // node_modules/tldts-core/dist/es6/src/subdomain.js
+  // ../../../node_modules/tldts-core/dist/es6/src/subdomain.js
   function getSubdomain(hostname, domain) {
     if (domain.length === hostname.length) {
       return "";
@@ -3940,7 +3910,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return hostname.slice(0, -domain.length - 1);
   }
 
-  // node_modules/tldts-core/dist/es6/src/factory.js
+  // ../../../node_modules/tldts-core/dist/es6/src/factory.js
   function getEmptyResult() {
     return {
       domain: null,
@@ -4007,7 +3977,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return result;
   }
 
-  // node_modules/tldts-core/dist/es6/src/lookup/fast-path.js
+  // ../../../node_modules/tldts-core/dist/es6/src/lookup/fast-path.js
   function fast_path_default(hostname, options2, out) {
     if (!options2.allowPrivateDomains && hostname.length > 3) {
       const last = hostname.length - 1;
@@ -4050,7 +4020,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return false;
   }
 
-  // node_modules/tldts/dist/es6/src/data/trie.js
+  // ../../../node_modules/tldts/dist/es6/src/data/trie.js
   var exceptions = /* @__PURE__ */ (function() {
     const _0 = [1, {}], _1 = [2, {}], _2 = [0, { "city": _0 }];
     const exceptions2 = [0, { "ck": [0, { "www": _0 }], "jp": [0, { "kawasaki": _2, "kitakyushu": _2, "kobe": _2, "nagoya": _2, "sapporo": _2, "sendai": _2, "yokohama": _2 }], "dev": [0, { "hrsn": [0, { "psl": [0, { "wc": [0, { "ignored": _1, "sub": [0, { "ignored": _1 }] }] }] }] }] }];
@@ -4062,7 +4032,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     return rules2;
   })();
 
-  // node_modules/tldts/dist/es6/src/suffix-trie.js
+  // ../../../node_modules/tldts/dist/es6/src/suffix-trie.js
   function lookupInTrie(parts, trie, index, allowedMask) {
     let result = null;
     let node = trie;
@@ -4109,7 +4079,7 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     out.publicSuffix = (_a = hostnameParts[hostnameParts.length - 1]) !== null && _a !== void 0 ? _a : null;
   }
 
-  // node_modules/tldts/dist/es6/index.js
+  // ../../../node_modules/tldts/dist/es6/index.js
   var RESULT = getEmptyResult();
   function getDomain2(url, options2 = {}) {
     resetResult(RESULT);
@@ -4253,12 +4223,12 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function installThirdPartyCookieGuard(realm, thirdParty) {
     if (!realm || !thirdParty || installedRealms7.has(realm)) return;
     try {
-      install5(realm);
+      install6(realm);
       installedRealms7.add(realm);
     } catch (e) {
     }
   }
-  function install5(G) {
+  function install6(G) {
     const Doc = G.Document;
     if (Doc && Doc.prototype) {
       try {
@@ -4521,194 +4491,19 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
-  // src/webgl.ts
-  var GL_UNMASKED_VENDOR = 37445;
-  var GL_UNMASKED_RENDERER = 37446;
-  var GL_MAX_TEXTURE_SIZE = 3379;
-  var DEBUG_EXTENSION = "WEBGL_debug_renderer_info";
-  var installedRealms8 = /* @__PURE__ */ new WeakSet();
-  var patchedPrototypes = /* @__PURE__ */ new WeakSet();
-  function readNative(context, nativeGetParameter, nativeGetExtension) {
-    let extension;
-    try {
-      extension = Reflect.apply(nativeGetExtension, context, [DEBUG_EXTENSION]);
-    } catch (e) {
-      return null;
-    }
-    if (!extension) return null;
-    let vendor;
-    let renderer;
-    let maxTexture;
-    try {
-      vendor = Reflect.apply(nativeGetParameter, context, [GL_UNMASKED_VENDOR]);
-      renderer = Reflect.apply(nativeGetParameter, context, [GL_UNMASKED_RENDERER]);
-      maxTexture = Reflect.apply(nativeGetParameter, context, [GL_MAX_TEXTURE_SIZE]);
-    } catch (e) {
-      return null;
-    }
-    if (typeof vendor !== "string" || !vendor) return null;
-    if (typeof renderer !== "string" || !renderer) return null;
-    if (typeof maxTexture !== "number" || !Number.isFinite(maxTexture) || maxTexture <= 0) return null;
-    return { vendor, renderer, maxTexture, source: "webgl" };
-  }
-  function choiceFor(context, nativeGetParameter, nativeGetExtension) {
-    const info = readNative(context, nativeGetParameter, nativeGetExtension);
-    if (!info) return null;
-    const profile = gpuProfileFor(info);
-    if (!profile) return null;
-    return { vendor: profile.vendor, renderer: profile.renderer };
-  }
-  function patchPrototype(proto) {
-    if (!proto || typeof proto.getParameter !== "function") return;
-    if (patchedPrototypes.has(proto)) return;
-    const nativeGetParameter = proto.getParameter;
-    const nativeGetExtension = typeof proto.getExtension === "function" ? proto.getExtension : null;
-    if (!nativeGetExtension) return;
-    patchedPrototypes.add(proto);
-    proto.getParameter = new Proxy(nativeGetParameter, {
-      apply(target, thisArg, args) {
-        try {
-          const pname = args[0];
-          if (pname === GL_UNMASKED_VENDOR || pname === GL_UNMASKED_RENDERER) {
-            const spoof = choiceFor(thisArg, target, nativeGetExtension);
-            if (spoof) return pname === GL_UNMASKED_VENDOR ? spoof.vendor : spoof.renderer;
-          }
-        } catch (e) {
-        }
-        return Reflect.apply(target, thisArg, args);
-      }
-    });
-  }
-  function installWebGLProtection(options2) {
-    try {
-      const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
-      configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
-      const realm = options2 && options2.realm || globalThis;
-      if (installedRealms8.has(realm)) return;
-      installedRealms8.add(realm);
-      const G = realm;
-      patchPrototype(G.WebGLRenderingContext && G.WebGLRenderingContext.prototype);
-      patchPrototype(G.WebGL2RenderingContext && G.WebGL2RenderingContext.prototype);
-    } catch (e) {
-    }
-  }
-
-  // src/webgpu.ts
-  var installedRealms9 = /* @__PURE__ */ new WeakSet();
-  var infoProxies = /* @__PURE__ */ new WeakMap();
-  function wrapInfo(nativeInfo, profile, G) {
-    const existing = nativeInfo && typeof nativeInfo === "object" ? infoProxies.get(nativeInfo) : void 0;
-    if (existing) return existing;
-    const proto = nativeInfo && typeof nativeInfo === "object" ? Object.getPrototypeOf(nativeInfo) : G.GPUAdapterInfo && G.GPUAdapterInfo.prototype || Object.prototype;
-    const target = Object.create(proto);
-    const override = {
-      vendor: profile.webgpu.vendor,
-      architecture: profile.webgpu.architecture,
-      device: profile.webgpu.device,
-      description: profile.webgpu.description
-    };
-    const proxy = new Proxy(target, {
-      get(_t, prop) {
-        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) {
-          return override[prop];
-        }
-        if (nativeInfo && typeof nativeInfo === "object") {
-          try {
-            const value = Reflect.get(nativeInfo, prop, nativeInfo);
-            return typeof value === "function" ? value.bind(nativeInfo) : value;
-          } catch (e) {
-          }
-        }
-        return void 0;
-      },
-      has(_t, prop) {
-        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) return true;
-        return nativeInfo ? Reflect.has(nativeInfo, prop) : false;
-      },
-      ownKeys() {
-        return Object.keys(override);
-      },
-      getOwnPropertyDescriptor(_t, prop) {
-        if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(override, prop)) {
-          return { configurable: true, enumerable: true, writable: false, value: override[prop] };
-        }
-        return void 0;
-      }
-    });
-    if (nativeInfo && typeof nativeInfo === "object") infoProxies.set(nativeInfo, proxy);
-    return proxy;
-  }
-  function ensureProfile(G, adapter, nativeInfo) {
-    const current = currentGpuProfile();
-    if (current) return current;
-    const probed = probeNativeGpu(G);
-    if (probed) {
-      const fromProbe = gpuProfileFor(probed);
-      if (fromProbe) return fromProbe;
-    }
-    const fromGpu = gpuInfoFromWebGPU(nativeInfo, (() => {
-      try {
-        return adapter && adapter.limits;
-      } catch (e) {
-        return void 0;
-      }
-    })());
-    return fromGpu ? gpuProfileFor(fromGpu) : null;
-  }
-  function spoofAdapterInfo(adapter, nativeInfo, G) {
-    if (!nativeInfo || typeof nativeInfo !== "object") return nativeInfo;
-    const profile = ensureProfile(G, adapter, nativeInfo);
-    if (!profile) return nativeInfo;
-    return wrapInfo(nativeInfo, profile, G);
-  }
-  function installWebGPUProtection(options2) {
-    try {
-      const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
-      configureGpuState({ seed, platform: options2 ? options2.platform : void 0 });
-      const realm = options2 && options2.realm || globalThis;
-      if (installedRealms9.has(realm)) return;
-      const G = realm;
-      const gpuProto = G.GPU && G.GPU.prototype;
-      const adapterProto = G.GPUAdapter && G.GPUAdapter.prototype;
-      if (!gpuProto || typeof gpuProto.requestAdapter !== "function" || !adapterProto) return;
-      const infoDesc = Object.getOwnPropertyDescriptor(adapterProto, "info");
-      if (!infoDesc || typeof infoDesc.get !== "function" || infoDesc.configurable === false) return;
-      installedRealms9.add(realm);
-      const nativeGetInfo = infoDesc.get;
-      Object.defineProperty(adapterProto, "info", {
-        ...infoDesc,
-        get: new Proxy(nativeGetInfo, {
-          apply(target, thisArg, args) {
-            const nativeInfo = Reflect.apply(target, thisArg, args);
-            return spoofAdapterInfo(thisArg, nativeInfo, G);
-          }
-        })
-      });
-      const nativeRequestInfo = adapterProto.requestAdapterInfo;
-      if (typeof nativeRequestInfo === "function") {
-        adapterProto.requestAdapterInfo = new Proxy(nativeRequestInfo, {
-          apply(target, thisArg, args) {
-            return Promise.resolve(Reflect.apply(target, thisArg, args)).then((nativeInfo) => spoofAdapterInfo(thisArg, nativeInfo, G));
-          }
-        });
-      }
-    } catch (e) {
-    }
-  }
-
   // src/worker.ts
-  var installedRealms10 = /* @__PURE__ */ new WeakSet();
+  var installedRealms8 = /* @__PURE__ */ new WeakSet();
   var MAX_TRACKED_BLOBS = 128;
-  function installWorkerIdentityProtection(realm, localeProfile, builtUA) {
-    if (!realm || installedRealms10.has(realm)) return;
-    if (!localeProfile && !builtUA) return;
+  function installWorkerIdentityProtection(realm, localeProfile, builtUA, gpc = false) {
+    if (!realm || installedRealms8.has(realm)) return;
+    if (!localeProfile && !builtUA && !gpc) return;
     try {
-      install6(realm, localeProfile, builtUA);
-      installedRealms10.add(realm);
+      install7(realm, localeProfile, builtUA, gpc);
+      installedRealms8.add(realm);
     } catch (e) {
     }
   }
-  function buildPrelude(profile, builtUA) {
+  function buildPrelude(profile, builtUA, gpc) {
     const parts = [";(function(){"];
     if (profile) {
       parts.push("(" + applyLocale.toString() + ")(self," + JSON.stringify({ timeZone: profile.timeZone, languages: profile.languages }) + ");");
@@ -4724,6 +4519,9 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         major: builtUA.major
       }) + ");");
     }
+    if (gpc) {
+      parts.push("(" + applyGlobalPrivacyControl.toString() + ")(self);");
+    }
     parts.push("})();\n");
     return parts.join("");
   }
@@ -4735,13 +4533,13 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     } catch (e) {
     }
   }
-  function install6(G, profile, builtUA) {
+  function install7(G, profile, builtUA, gpc) {
     const URLObject = G.URL;
     const BlobCtor = G.Blob;
     const originalCreate = URLObject && URLObject.createObjectURL;
     const originalRevoke = URLObject && URLObject.revokeObjectURL;
     if (typeof originalCreate !== "function" || typeof BlobCtor !== "function") return;
-    const prelude = buildPrelude(profile, builtUA);
+    const prelude = buildPrelude(profile, builtUA, gpc);
     const blobUrls = /* @__PURE__ */ new Map();
     const wrappedUrls = /* @__PURE__ */ new Map();
     function isBlob(value) {
@@ -4888,13 +4686,22 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/inject.ts
-  function install7(G, features, sessionKey, storedProfile) {
+  function install8(G, features, sessionKey, storedProfile) {
     const siteId = getTopLevelSiteId(G);
     const contextId = getFingerprintContextId(G);
     const uaPreset = features.uaPreset;
     const platform = presetPlatform(uaPreset) || detectPlatform(G);
     const keys = deriveSiteKeys(sessionKey, contextId);
     const profile = (features.ipSpoof || features.languageSpoof) && storedProfile ? storedProfile : null;
+    let nativeUA2 = "";
+    let nativePlatform = "";
+    try {
+      nativeUA2 = String(G.navigator && G.navigator.userAgent || "");
+      nativePlatform = String(G.navigator && G.navigator.platform || "");
+    } catch (e) {
+    }
+    const android = uaPreset === "native" && (/Android/i.test(nativeUA2) || /Android/i.test(nativePlatform));
+    const geometryPlatform = uaPreset !== "native" ? presetPlatform(uaPreset) || platform : android ? "android" : platform;
     let isSubframe = false;
     try {
       isSubframe = G.top !== G;
@@ -4920,14 +4727,6 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       if (features.audio) {
         try {
           installAudioProtection({ ...base, seed: keys.audio });
-        } catch (e) {
-        }
-      }
-      if (features.webgl) {
-        try {
-          prepareGpuProbe(realm);
-          installWebGLProtection({ ...base, seed: keys.webgl });
-          installWebGPUProtection({ ...base, seed: keys.webgl });
         } catch (e) {
         }
       }
@@ -4976,15 +4775,36 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         } catch (e) {
         }
       }
-      if (localeProfile || builtUA) {
+      if (features.globalPrivacyControl) {
         try {
-          installWorkerIdentityProtection(realm, localeProfile, builtUA);
+          installGlobalPrivacyControl(realm);
+        } catch (e) {
+        }
+      }
+      if (localeProfile || builtUA || features.globalPrivacyControl) {
+        try {
+          installWorkerIdentityProtection(
+            realm,
+            localeProfile,
+            builtUA,
+            features.globalPrivacyControl
+          );
         } catch (e) {
         }
       }
       if (features.blockThirdPartyCookies && realm === G) {
         try {
           installThirdPartyCookieGuard(realm, getOwnSiteId(G) !== siteId);
+        } catch (e) {
+        }
+      }
+      if (features.fixWindowSize) {
+        try {
+          installGeometryProtection({
+            realm,
+            platform: geometryPlatform,
+            force: uaPreset !== "native"
+          });
         } catch (e) {
         }
       }
@@ -5203,19 +5023,19 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
         const endpoint = GM_getValue("ipLookupEndpoint", DEFAULT_ENDPOINT);
         const response = await requestJson(typeof endpoint === "string" && endpoint ? endpoint : DEFAULT_ENDPOINT);
         const profile = parseIpLookup(response);
-        const state3 = { status: "ok", profile, checkedAt: Date.now(), error: null };
-        GM_setValue(STATE_KEY, state3);
-        return state3;
+        const state2 = { status: "ok", profile, checkedAt: Date.now(), error: null };
+        GM_setValue(STATE_KEY, state2);
+        return state2;
       } catch (e) {
         const previous = readProfileState();
-        const state3 = {
+        const state2 = {
           ...previous,
           status: previous.profile ? "stale" : "error",
           checkedAt: Date.now(),
           error: String(e && e.message || e)
         };
-        GM_setValue(STATE_KEY, state3);
-        return state3;
+        GM_setValue(STATE_KEY, state2);
+        return state2;
       } finally {
         inFlight = null;
       }
@@ -5225,8 +5045,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   function refreshProfileIfStale(enabled) {
     if (!enabled) return;
     try {
-      const state3 = readProfileState();
-      const stale = !state3.profile || state3.status !== "ok" || Date.now() - state3.checkedAt > PROFILE_TTL;
+      const state2 = readProfileState();
+      const stale = !state2.profile || state2.status !== "ok" || Date.now() - state2.checkedAt > PROFILE_TTL;
       if (!stale) return;
       const last = Number(GM_getValue(LAST_ATTEMPT_KEY, 0)) || 0;
       if (Date.now() - last < RETRY_COOLDOWN) return;
@@ -5238,59 +5058,89 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/settings.ts
-  var defaults = {
+  var fallback = {
     enabled: true,
     canvas: true,
-    webgl: true,
     audio: true,
     fonts: true,
     webrtc: true,
     diag: false,
     ipSpoof: true,
-    languageSpoof: true,
-    uaPreset: "native",
-    blockThirdPartyCookies: false
+    languageSpoof: false,
+    blockThirdPartyCookies: false,
+    fixWindowSize: true,
+    globalPrivacyControl: true,
+    uaPreset: "native"
   };
+  var UA_PRESET_IDS = ["native", "win", "mac", "linux"];
+  function configNumber(value) {
+    if (typeof value === "number" && Number.isInteger(value)) {
+      return value >= 0 && value < UA_PRESET_IDS.length ? UA_PRESET_IDS[value] : null;
+    }
+    return null;
+  }
+  function normalizeUAPresetValue(value) {
+    const numeric = configNumber(value);
+    return numeric || normalizeUAPreset(value);
+  }
+  function readConfig() {
+    try {
+      return FP_CONFIG && typeof FP_CONFIG === "object" ? FP_CONFIG : {};
+    } catch (e) {
+      return {};
+    }
+  }
+  function configuredDefaults() {
+    const raw = readConfig();
+    const result = { ...fallback };
+    for (const key of Object.keys(fallback)) {
+      const value = raw[key];
+      if (key === "uaPreset") {
+        if (value !== void 0) result.uaPreset = normalizeUAPresetValue(value);
+      } else if (typeof value === "boolean") {
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+  var defaults = configuredDefaults();
   var options = Object.keys(defaults);
   var booleanOptions = options.filter((key) => key !== "uaPreset");
+  var PANEL_PREFIX = "panel.";
+  function readPanelValue(key) {
+    try {
+      return GM_getValue(PANEL_PREFIX + key, void 0);
+    } catch (e) {
+      return void 0;
+    }
+  }
   function readSettings() {
     const result = { ...defaults };
     for (const key of options) {
-      if (key === "languageSpoof") {
-        const value2 = GM_getValue("languageSpoof", void 0);
-        if (typeof value2 === "boolean") {
-          result.languageSpoof = value2;
-        } else {
-          result.languageSpoof = result.ipSpoof;
-          try {
-            GM_setValue("languageSpoof", result.languageSpoof);
-          } catch (e) {
-          }
-        }
-        continue;
-      }
-      const value = GM_getValue(key, defaults[key]);
-      if (key === "uaPreset") result.uaPreset = normalizeUAPreset(value);
+      const value = readPanelValue(key);
+      if (value === void 0) continue;
+      if (key === "uaPreset") result.uaPreset = normalizeUAPresetValue(value);
       else if (typeof value === "boolean") result[key] = value;
     }
     return result;
   }
   function saveOption(key, value) {
-    GM_setValue(key, value);
+    GM_setValue(PANEL_PREFIX + key, value);
   }
 
   // src/panel.ts
   var labels = {
     enabled: ["\u542F\u7528\u9632\u62A4", "\u5BF9\u6240\u6709\u5339\u914D\u7F51\u7AD9\u751F\u6548\u3002"],
     canvas: ["\u753B\u5E03\u6307\u7EB9", "\u4E3A\u6BCF\u4E2A\u753B\u5E03\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u540C\u4E00\u753B\u5E03\u91CD\u590D\u8BFB\u53D6\u548C\u5BFC\u51FA\u7ED3\u679C\u4E00\u81F4\u3002"],
-    webgl: ["\u663E\u5361\u6307\u7EB9", "\u8BA9 WebGL \u4E0E WebGPU \u663E\u793A\u540C\u4E00\u663E\u5361\u578B\u53F7\uFF0C\u4FDD\u7559\u5B9E\u9645\u6027\u80FD\u4E0E\u753B\u9762\u3002"],
     audio: ["\u97F3\u9891\u6307\u7EB9", "\u4E3A\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u6B63\u5E38\u64AD\u653E\u4FDD\u6301\u539F\u6837\u3002"],
     fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309 Windows\u3001macOS\u3001Linux \u7684\u9ED8\u8BA4\u5B57\u4F53\u5217\u8868\u8FD4\u56DE\u7ED3\u679C\u3002"],
     ipSpoof: ["\u65F6\u533A\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     languageSpoof: ["\u8BED\u8A00\u4F2A\u88C5", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u9875\u9762\u8BED\u8A00\u4E0E\u8BED\u97F3\u5408\u6210\u97F3\u8272\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u53EA\u5C4F\u853D\u7B2C\u4E09\u65B9\u5D4C\u5165\u5185\u5BB9\u7684\u9875\u9762 Cookie \u8BFB\u5199\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4FDD\u6301\u539F\u6837\u3002"],
     webrtc: ["WebRTC \u9632\u62A4", "\u963B\u6B62\u7F51\u9875\u5EFA\u7ACB WebRTC \u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u7F51\u9875\u901A\u8BDD\u3002"],
-    diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"]
+    diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"],
+    fixWindowSize: ["\u7A97\u53E3\u5C3A\u5BF8\u6821\u6B63", "\u68C0\u6D4B\u5230\u4E0D\u53EF\u80FD\u7684\u7A97\u53E3\u4E0E\u5C4F\u5E55\u5C3A\u5BF8\u5173\u7CFB\u65F6\u751F\u6210\u4E00\u81F4\u8BFB\u6570\u3002"],
+    globalPrivacyControl: ["\u7981\u6B62\u8FFD\u8E2A\u4FE1\u53F7", "\u901A\u8FC7\u9875\u9762\u4E0E Worker \u7684 GPC \u5C5E\u6027\u58F0\u660E\u7981\u6B62\u8FFD\u8E2A\u504F\u597D\u3002"]
   };
   var css = `
 :host { all: initial; }
@@ -5325,11 +5175,11 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     }
     return lines.join("\n");
   }
-  function profileText(state3) {
-    const profile = state3.profile;
+  function profileText(state2) {
+    const profile = state2.profile;
     if (!profile) {
-      const error = state3.error ? "\uFF1A" + state3.error : "";
-      return [state3.status === "error" ? "\u51FA\u53E3 IP \u67E5\u8BE2\u5931\u8D25" + error + "\uFF1B\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u5C1A\u672A\u68C0\u6D4B\u51FA\u53E3 IP\u3002\u70B9\u51FB\u201C\u5237\u65B0\u51FA\u53E3 IP\u201D\u83B7\u53D6\u3002", ""];
+      const error = state2.error ? "\uFF1A" + state2.error : "";
+      return [state2.status === "error" ? "\u51FA\u53E3 IP \u67E5\u8BE2\u5931\u8D25" + error + "\uFF1B\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u5C1A\u672A\u68C0\u6D4B\u51FA\u53E3 IP\u3002\u70B9\u51FB\u201C\u5237\u65B0\u51FA\u53E3 IP\u201D\u83B7\u53D6\u3002", ""];
     }
     let countryName = profile.country;
     try {
@@ -5338,9 +5188,9 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     } catch (e) {
     }
     const updated = profile.updatedAt ? new Date(profile.updatedAt).toLocaleString("zh-CN") : "\u672A\u77E5";
-    const prefix = state3.status === "stale" ? "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u7EE7\u7EED\u4F7F\u7528\uFF09" : "";
+    const prefix = state2.status === "stale" ? "\uFF08\u5DF2\u8FC7\u671F\uFF0C\u7EE7\u7EED\u4F7F\u7528\uFF09" : "";
     return [
-      prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 \u65F6\u533A " + profile.timeZone + " \xB7 \u8BED\u8A00 " + profile.languages.join(", ") + (state3.error ? " \xB7 " + state3.error : ""),
+      prefix + profile.ip + " \xB7 " + countryName + "\uFF08" + profile.country + "\uFF09 \xB7 \u65F6\u533A " + profile.timeZone + " \xB7 \u8BED\u8A00 " + profile.languages.join(", ") + (state2.error ? " \xB7 " + state2.error : ""),
       "\u53C2\u8003\u4F4D\u7F6E " + Number(profile.latitude).toFixed(4) + ", " + Number(profile.longitude).toFixed(4) + " \xB7 \u7CBE\u5EA6\u7EA6 " + profile.accuracy + " \u7C73 \xB7 \u66F4\u65B0\u4E8E " + updated
     ];
   }
@@ -5460,14 +5310,14 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       refreshButton.onclick = (event) => {
         if (!event.isTrusted) return;
         refreshButton.disabled = true;
-        refreshProfile2().then((state3) => {
+        refreshProfile2().then((state2) => {
           refreshButton.disabled = false;
           update();
-          if (state3.status === "ok") {
+          if (state2.status === "ok") {
             hint.textContent = "\u51FA\u53E3 IP \u5DF2\u5237\u65B0\uFF0C\u5237\u65B0\u9875\u9762\u540E\u751F\u6548\u3002";
           } else {
-            const reason = state3.error ? "\uFF1A" + state3.error + "\uFF1B" : "\u3002";
-            hint.textContent = state3.status === "stale" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u7EE7\u7EED\u4F7F\u7528\u4E0A\u4E00\u4EFD\u914D\u7F6E\u3002" : state3.status === "error" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
+            const reason = state2.error ? "\uFF1A" + state2.error + "\uFF1B" : "\u3002";
+            hint.textContent = state2.status === "stale" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u7EE7\u7EED\u4F7F\u7528\u4E0A\u4E00\u4EFD\u914D\u7F6E\u3002" : state2.status === "error" ? "\u51FA\u53E3 IP \u5237\u65B0\u5931\u8D25" + reason + "\u6682\u672A\u5E94\u7528\u4F2A\u88C5\u3002" : "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
           }
         }).catch((error) => {
           refreshButton.disabled = false;
@@ -5493,12 +5343,12 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
           const built = buildUAPreset(saved.uaPreset, nativeUA2);
           uaPreview.textContent = built ? "\u5237\u65B0\u540E\uFF1A" + built.userAgent : "\u5F53\u524D\u6D4F\u89C8\u5668\u7248\u672C\u4E0D\u652F\u6301\u6B64\u9884\u8BBE\u3002";
         }
-        const state3 = readProfileState();
+        const state2 = readProfileState();
         if (!saved.ipSpoof && !saved.languageSpoof) {
           profileStatus.textContent = "\u51FA\u53E3 IP \u73AF\u5883\u5DF2\u5173\u95ED\u3002";
           profileDetail.textContent = "";
         } else {
-          const [main, detail] = profileText(state3);
+          const [main, detail] = profileText(state2);
           profileStatus.textContent = main;
           profileDetail.textContent = detail;
         }
@@ -5599,9 +5449,9 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
   try {
     active = readSettings();
   } catch {
-    if (page.top === page) {
+    if (page.top === page && typeof GM_registerMenuCommand === "function") {
       GM_registerMenuCommand("FP Guard \u8BBE\u7F6E", () => {
-        alert("\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u5F53\u524D\u9875\u672A\u542F\u7528\u9632\u62A4\u3002\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u540E\u5237\u65B0\u3002");
+        alert("\u8BBE\u7F6E\u8BFB\u53D6\u5931\u8D25\uFF0C\u5F53\u524D\u9875\u672A\u542F\u7528\u9632\u62A4\u3002\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u6216\u811A\u672C\u5F00\u5934\u914D\u7F6E\u540E\u5237\u65B0\u3002");
       });
     }
   }
@@ -5624,7 +5474,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     if (rtc) ensureFrameListener();
   }
   function needsRuntime(settings) {
-    return settings.canvas || settings.audio || settings.webgl || settings.fonts || settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies || settings.uaPreset !== "native";
+    return settings.canvas || settings.audio || settings.fonts || settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies || settings.fixWindowSize || settings.globalPrivacyControl || settings.uaPreset !== "native";
   }
   if (active) enableRTC(active);
   if (active?.enabled && needsRuntime(active)) {
@@ -5632,7 +5482,7 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
       const session = loadSession();
       sessionId = session.id;
       const profileState = readProfileState();
-      protectFrame = install7(page, active, session.key, profileState.profile);
+      protectFrame = install8(page, active, session.key, profileState.profile);
       ensureFrameListener();
     } catch {
       warning = "\u9632\u62A4\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u6CB9\u7334\u5B58\u50A8\u6743\u9650\u3002";
@@ -5644,11 +5494,11 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
   if (active) {
     let refresh;
     try {
-      for (const key of [...options, "root", "profileState"]) {
+      for (const key of [...options.map((option) => "panel." + option), "root", "profileState"]) {
         GM_addValueChangeListener(key, (_name, _old, _next, remote) => {
           if (!remote) return;
           try {
-            if (key === "enabled" || key === "webrtc") enableRTC(readSettings());
+            enableRTC(readSettings());
             refresh?.();
           } catch {
           }
@@ -5657,16 +5507,22 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     } catch {
       warning += "\u8DE8\u6807\u7B7E\u9875\u540C\u6B65\u4E0D\u53EF\u7528\uFF0C\u8BF7\u5237\u65B0\u9875\u9762\u540E\u5E94\u7528\u8BBE\u7F6E\u3002";
     }
-    if (page.top === page) {
-      refresh = registerPanel(
-        active,
-        sessionId,
-        warning,
-        () => rtc,
-        enableRTC,
-        refreshProfile,
-        nativeUA
-      );
+    if (page.top === page && typeof GM_registerMenuCommand === "function") {
+      try {
+        refresh = registerPanel(
+          active,
+          sessionId,
+          warning,
+          () => rtc,
+          enableRTC,
+          refreshProfile,
+          nativeUA
+        );
+      } catch {
+        warning += "\u8BBE\u7F6E\u9762\u677F\u4E0D\u53EF\u7528\uFF0C\u53EF\u7F16\u8F91\u811A\u672C\u5F00\u5934\u914D\u7F6E\u3002";
+      }
     }
   }
+})();
+
 })();

@@ -7,6 +7,7 @@
 // workers are left untouched because a wrapper Blob would change their base
 // URL for relative loads.
 
+import { applyGlobalPrivacyControl } from './gpc';
 import { applyLocale } from './locale';
 import { applyWorkerUA, type BuiltUA } from './ua';
 import type { LocaleProfile } from './types';
@@ -15,16 +16,17 @@ const installedRealms = new WeakSet<object>();
 const MAX_TRACKED_BLOBS = 128;
 
 export function installWorkerIdentityProtection(realm: any,
-  localeProfile: LocaleProfile | null, builtUA: BuiltUA | null): void {
+  localeProfile: LocaleProfile | null, builtUA: BuiltUA | null, gpc = false): void {
   if (!realm || installedRealms.has(realm)) return;
-  if (!localeProfile && !builtUA) return;
+  if (!localeProfile && !builtUA && !gpc) return;
   try {
-    install(realm, localeProfile, builtUA);
+    install(realm, localeProfile, builtUA, gpc);
     installedRealms.add(realm);
   } catch (e) {}
 }
 
-function buildPrelude(profile: LocaleProfile | null, builtUA: BuiltUA | null): string {
+function buildPrelude(profile: LocaleProfile | null, builtUA: BuiltUA | null,
+  gpc: boolean): string {
   const parts = [';(function(){'];
   if (profile) {
     parts.push('(' + applyLocale.toString() + ')(self,' +
@@ -42,6 +44,9 @@ function buildPrelude(profile: LocaleProfile | null, builtUA: BuiltUA | null): s
         major: builtUA.major
       }) + ');');
   }
+  if (gpc) {
+    parts.push('(' + applyGlobalPrivacyControl.toString() + ')(self);');
+  }
   parts.push('})();\n');
   return parts.join('');
 }
@@ -56,14 +61,15 @@ function defineValue(owner: any, prop: string, value: any): void {
   } catch (e) {}
 }
 
-function install(G: any, profile: LocaleProfile | null, builtUA: BuiltUA | null): void {
+function install(G: any, profile: LocaleProfile | null, builtUA: BuiltUA | null,
+  gpc: boolean): void {
   const URLObject = G.URL;
   const BlobCtor = G.Blob;
   const originalCreate = URLObject && URLObject.createObjectURL;
   const originalRevoke = URLObject && URLObject.revokeObjectURL;
   if (typeof originalCreate !== 'function' || typeof BlobCtor !== 'function') return;
 
-  const prelude = buildPrelude(profile, builtUA);
+  const prelude = buildPrelude(profile, builtUA, gpc);
   const blobUrls = new Map<string, any>();
   const wrappedUrls = new Map<string, string>();
 

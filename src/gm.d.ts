@@ -1,4 +1,5 @@
 declare const unsafeWindow: Window & typeof globalThis;
+declare const FP_CONFIG: Record<string, unknown>;
 declare function GM_getValue<T>(name: string, fallback: T): T;
 declare function GM_setValue(name: string, value: unknown): void;
 declare function GM_addValueChangeListener<T>(name: string,
