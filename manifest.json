@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FP Guard",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "description": "按顶级站点与出口 IP 保护 Canvas、Audio、GPU、字体、时区、语言、定位和网络环境（Chrome 141+）。",
   "minimum_chrome_version": "141",
   "permissions": [
