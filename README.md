@@ -10,7 +10,7 @@
 - **WebAudio**：对 `AudioBuffer.getChannelData`、`copyFromChannel` 与 `AnalyserNode` 的读取加入噪声。
 - **WebGL / WebGPU**：读取本机硬件信息，将 GPU vendor、renderer 等替换为同品牌、同档位的其他型号。
 - **字体**：标准化 `measureText`、`document.fonts.check()` 与本地字体列表查找结果。
-- **出口 IP 环境**：对获取到 fake-IP 主机按出口 IP 设置时区、语言、定位与语音合成音色；正常获取到公网 IP 的主机保持原生环境设置。时区与定位、语言伪装可独立开关。
+- **出口 IP 环境**：对获取到 fake-IP 主机按出口 IP 设置时区、语言、定位与语音合成音色；正常获取到公网 IP 的主机保持原生环境设置。时区与定位默认开启，语言伪装默认关闭，可独立开关。
 - **身份与网络**：提供 Chrome / Windows / macOS / Linux 的 UA 预设，覆盖 Navigator、Client Hints、Accept-Language 与 Blob Worker；支持第三方 Cookie 隔离、WebRTC 阻断、退出后可选清理缓存与 Canvas 诊断计数。
 
 ## 原理

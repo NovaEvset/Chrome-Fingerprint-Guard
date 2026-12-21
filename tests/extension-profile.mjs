@@ -418,7 +418,7 @@ try {
   const defaults = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'get-status' }));
   check('new settings defaults are coherent',
     defaults.settings.ipSpoof === true &&
-    defaults.settings.languageSpoof === true &&
+    defaults.settings.languageSpoof === false &&
     defaults.settings.blockThirdPartyCookies === false &&
     defaults.settings.clearCacheOnExit === false &&
     !('fixWindowSize' in defaults.settings) &&

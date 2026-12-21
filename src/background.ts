@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
   webrtc: true,
   diag: false,
   ipSpoof: true,
-  languageSpoof: true,
+  languageSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
   clearCacheOnExit: false
@@ -76,7 +76,7 @@ function normalize(input) {
     ipSpoof: s.ipSpoof !== false,
     languageSpoof: typeof raw.languageSpoof === 'boolean'
       ? raw.languageSpoof
-      : s.ipSpoof !== false,
+      : false,
     uaPreset: normalizeUAPreset(s.uaPreset),
     blockThirdPartyCookies: s.blockThirdPartyCookies === true,
     clearCacheOnExit: s.clearCacheOnExit === true

@@ -10,7 +10,7 @@ const DEFAULT_SETTINGS = {
   webrtc: true,
   diag: false,
   ipSpoof: true,
-  languageSpoof: true,
+  languageSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
   clearCacheOnExit: false
@@ -296,7 +296,7 @@ async function load() {
   const stored = data.settings && typeof data.settings === 'object' ? data.settings : {};
   settings = { ...DEFAULT_SETTINGS, ...stored };
   if (typeof stored.languageSpoof !== 'boolean') {
-    settings.languageSpoof = settings.ipSpoof !== false;
+    settings.languageSpoof = false;
   }
   settings.uaPreset = normalizeUAPreset(settings.uaPreset);
   if (settings.clearCacheOnExit) {
