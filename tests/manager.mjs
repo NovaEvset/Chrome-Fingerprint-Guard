@@ -40,6 +40,10 @@ export function initScript(settings = {}, interactive = false, ipReply = TOKYO_I
     };
     const GM_addValueChangeListener = (name, cb) => listeners.set(name, cb);
     const GM_registerMenuCommand = (label, open) => { window.menu = {label, open}; };
+    const GM_webRequest = (rules, listener) => {
+      window.gmWebRequestRules = window.gmWebRequestRules || [];
+      for (const rule of rules || []) window.gmWebRequestRules.push(rule);
+    };
     const GM_xmlhttpRequest = (details) => {
       window.gmRequests = window.gmRequests || [];
       window.gmRequests.push(details.url);

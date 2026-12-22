@@ -279,8 +279,9 @@ function probeTrustedWorker(target) {
 }
 
 const metadata = INJECT.split('// ==/UserScript==')[0];
-check('metadata grants cross-origin IP lookup',
-  /@grant\s+GM_xmlhttpRequest/.test(metadata) && /@connect\s+ipwho\.is/.test(metadata));
+check('metadata grants cross-origin IP lookup and request rules',
+  /@grant\s+GM_xmlhttpRequest/.test(metadata) && /@connect\s+ipwho\.is/.test(metadata) &&
+  /@grant\s+GM_webRequest/.test(metadata));
 
 const TOKYO = {
   success: true, ip: '203.0.113.7', country_code: 'JP', region: 'Tokyo', city: 'Tokyo',
@@ -591,6 +592,8 @@ try {
       content: initScript({}, true, TOKYO)
         .replace('languageSpoof: false', 'languageSpoof: true')
         .replace('uaPreset: 0', 'uaPreset: 1')
+        .replace('removeChineseFonts: false', 'removeChineseFonts: true')
+        .replace('blockTrackers: false', 'blockTrackers: true')
     });
     const configPage = await configContext.newPage();
     await configPage.goto(url, { waitUntil: 'load' });
@@ -610,6 +613,110 @@ try {
       configState.platform === 'Win32' &&
       configState.ua.includes('Windows NT 10.0; Win64; x64'),
       JSON.stringify(configState));
+    const chineseFonts = await configPage.evaluate(() => ({
+      yahei: document.fonts.check('16px "Microsoft YaHei"'),
+      simsun: document.fonts.check('16px "SimSun"'),
+      fangsong: document.fonts.check('16px "FangSong"'),
+      jhenghei: document.fonts.check('16px "Microsoft JhengHei"'),
+      segoe: document.fonts.check('16px "Segoe UI"'),
+      arial: document.fonts.check('16px "Arial"')
+    }));
+    check('removeChineseFonts removes Chinese fonts from spoofed list',
+      chineseFonts.yahei === false && chineseFonts.simsun === false &&
+      chineseFonts.fangsong === false && chineseFonts.jhenghei === false &&
+      chineseFonts.segoe === true && chineseFonts.arial === true,
+      JSON.stringify(chineseFonts));
+    const trackerBlock = await configPage.evaluate(async () => {
+      let fetchResult = 'allowed';
+      try {
+        await fetch('https://www.google-analytics.com/collect');
+      } catch (e) {
+        fetchResult = e && e.message === 'Failed to fetch' ? 'blocked' : String(e);
+      }
+      const xhrResult = await new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        let errored = false;
+        let finished = false;
+        const done = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        xhr.addEventListener('error', () => { errored = true; });
+        xhr.addEventListener('loadend', () => done(errored ? 'error' : 'loadend-without-error'));
+        xhr.open('GET', 'https://hm.baidu.com/hm.js');
+        xhr.send();
+        setTimeout(() => done('timeout'), 1500);
+      });
+      const imageResult = await new Promise((resolve) => {
+        const image = new Image();
+        let finished = false;
+        const done = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        image.addEventListener('error', () =>
+          done(image.hasAttribute('src') ? 'error-with-src' : 'error'));
+        image.src = 'https://bat.bing.com/bat.js';
+        setTimeout(() => done('timeout'), 1500);
+      });
+      const scriptResult = await new Promise((resolve) => {
+        const script = document.createElement('script');
+        let finished = false;
+        const done = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        script.addEventListener('error', () =>
+          done(script.hasAttribute('src') ? 'error-with-src' : 'error'));
+        script.src = 'https://analytics.tiktok.com/i18n/pixel/events.js';
+        setTimeout(() => done('timeout'), 1500);
+      });
+      const setAttributeResult = await new Promise((resolve) => {
+        const image = document.createElement('img');
+        let finished = false;
+        const done = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        image.addEventListener('error', () =>
+          done(image.hasAttribute('src') ? 'error-with-src' : 'error'));
+        image.setAttribute('src', 'https://doubleclick.net/pixel.gif');
+        setTimeout(() => done('timeout'), 1500);
+      });
+      let regularFetch = 'error';
+      try {
+        regularFetch = (await fetch(location.origin + '/ok')).status;
+      } catch (e) {
+        regularFetch = 'error:' + e.message;
+      }
+      const rules = window.gmWebRequestRules || [];
+      return {
+        fetchResult, xhrResult,
+        beacon: navigator.sendBeacon('https://hm.baidu.com/hm.js', 'x'),
+        imageResult, scriptResult, setAttributeResult, regularFetch,
+        webRequest: {
+          count: rules.length,
+          allCancel: rules.length > 0 && rules.every((rule) => rule.action === 'cancel'),
+          selectors: rules.map((rule) => rule.selector)
+        }
+      };
+    });
+    check('blockTrackers blocks tracker APIs and configures request rules',
+      trackerBlock.fetchResult === 'blocked' && trackerBlock.xhrResult === 'error' &&
+      trackerBlock.beacon === false && trackerBlock.imageResult === 'error' &&
+      trackerBlock.scriptResult === 'error' && trackerBlock.setAttributeResult === 'error' &&
+      trackerBlock.regularFetch === 200 &&
+      trackerBlock.webRequest.allCancel &&
+      ['*://*.google-analytics.com/*', '*://*.doubleclick.net/*',
+        '*://*.connect.facebook.net/*', '*://*.bat.bing.com/*',
+        '*://*.analytics.tiktok.com/*', '*://*.hm.baidu.com/*',
+        '*://*.hotjar.com/*', '*://*.facebook.com/tr*', '*://*.google.com/ads/*']
+        .every((selector) => trackerBlock.webRequest.selectors.includes(selector)),
+      JSON.stringify(trackerBlock));
     await configPage.evaluate(() => {
       localStorage.setItem('languageSpoof', 'false');
       localStorage.setItem('uaPreset', JSON.stringify('mac'));
@@ -638,9 +745,11 @@ try {
   await page.evaluate(() => menu.open());
   await page.getByRole('dialog').waitFor();
   check('panel exposes settings, profile and UA controls',
-    (await page.getByRole('checkbox').count()) === 11 &&
+    (await page.getByRole('checkbox').count()) === 13 &&
     (await page.locator('#uaPreset option').count()) === 4 &&
     (await page.locator('#webgl').count()) === 0 &&
+    !await page.locator('#blockTrackers').isChecked() &&
+    !await page.locator('#removeChineseFonts').isChecked() &&
     await page.locator('#fixWindowSize').isChecked() &&
     await page.locator('#globalPrivacyControl').isChecked() &&
     (await page.locator('#profile-status').innerText()).includes('203.0.113.7') &&

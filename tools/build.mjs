@@ -18,6 +18,7 @@ const metadata = `// ==UserScript==
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_webRequest
 // @grant        GM_xmlhttpRequest
 // @connect      ipwho.is
 // ==/UserScript==`;
@@ -34,6 +35,10 @@ const FP_CONFIG = {
   audio: true,
   // 字体列表与文本测量标准化（bool）
   fonts: true,
+  // 从伪装字体列表中移除中文字体（bool）
+  removeChineseFonts: false,
+  // 拦截常见广告与统计追踪器请求（bool）
+  blockTrackers: false,
   // WebRTC 阻断（bool）
   webrtc: true,
   // 画布诊断统计（bool）

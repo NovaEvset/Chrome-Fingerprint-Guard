@@ -10,6 +10,8 @@ const fallback = {
   ipSpoof: true,
   languageSpoof: false,
   blockThirdPartyCookies: false,
+  blockTrackers: false,
+  removeChineseFonts: false,
   fixWindowSize: true,
   globalPrivacyControl: true,
   uaPreset: 'native' as UAPresetId

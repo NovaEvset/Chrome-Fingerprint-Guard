@@ -13,6 +13,7 @@
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
 // @grant        GM_registerMenuCommand
+// @grant        GM_webRequest
 // @grant        GM_xmlhttpRequest
 // @connect      ipwho.is
 // ==/UserScript==
@@ -30,6 +31,10 @@ const FP_CONFIG = {
   audio: true,
   // 字体列表与文本测量标准化（bool）
   fonts: true,
+  // 从伪装字体列表中移除中文字体（bool）
+  removeChineseFonts: false,
+  // 拦截常见广告与统计追踪器请求（bool）
+  blockTrackers: false,
   // WebRTC 阻断（bool）
   webrtc: true,
   // 画布诊断统计（bool）
@@ -1548,19 +1553,62 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
     return order;
   }
+  var CHINESE_FONT_KEYS = new Set([
+    "microsoft yahei",
+    "microsoft yahei ui",
+    "microsoft jhenghei",
+    "microsoft jhenghei ui",
+    "simsun",
+    "nsimsun",
+    "simhei",
+    "fangsong",
+    "kaiti",
+    "dengxian",
+    "mingliu",
+    "mingliu-extb",
+    "mingliu_hkscs",
+    "mingliu_hkscs-extb",
+    "pmingliu",
+    "hiragino sans gb",
+    "pingfang hk",
+    "pingfang sc",
+    "pingfang tc",
+    "songti sc",
+    "stheiti",
+    "kaiti sc",
+    "heiti sc",
+    "stfangsong",
+    "stkaiti",
+    "stsong",
+    "noto sans cjk sc",
+    "noto sans cjk tc",
+    "noto serif cjk sc",
+    "noto sans mono cjk sc",
+    "wenquanyi micro hei",
+    "wenquanyi zen hei"
+  ].map(normalizeFamily));
+  function isChineseFont(key) {
+    return CHINESE_FONT_KEYS.has(key);
+  }
   function buildState(options2) {
     const platform = resolvePlatform(options2);
     const seed = options2 && options2.seed instanceof Uint8Array ? options2.seed : new Uint8Array(0);
+    const removeChineseFonts = !!(options2 && options2.removeChineseFonts);
     const seen = /* @__PURE__ */ new Set();
     const defaults2 = [];
     for (const name of PLATFORM_FONTS[platform]) {
       const key = normalizeFamily(name);
       if (!key || seen.has(key)) continue;
+      if (removeChineseFonts && isChineseFont(key)) continue;
       seen.add(key);
       defaults2.push(name);
     }
     const allowed = new Set(seen);
-    for (const name of GENERIC_FAMILIES) allowed.add(normalizeFamily(name));
+    for (const name of GENERIC_FAMILIES) {
+      const key = normalizeFamily(name);
+      if (removeChineseFonts && isChineseFont(key)) continue;
+      allowed.add(key);
+    }
     const orderKey = hmacSha256(seed, "fp-guard/fonts/order-v1");
     const fallbackKey = hmacSha256(seed, "fp-guard/fonts/fallback-v1");
     return {
@@ -4257,6 +4305,262 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     }
   }
 
+  // src/trackers.ts
+  var TRACKER_GROUPS = [
+    {
+      id: "google-analytics",
+      label: "Google Analytics",
+      domains: ["google-analytics.com", "analytics.google.com", "googletagmanager.com"]
+    },
+    {
+      id: "google-ads",
+      label: "Google Ads",
+      domains: ["doubleclick.net", "googleadservices.com", "googlesyndication.com", "adservice.google.com"]
+    },
+    {
+      id: "meta-pixel",
+      label: "Meta Pixel",
+      domains: ["connect.facebook.net"]
+    },
+    {
+      id: "microsoft-ads",
+      label: "Microsoft Ads",
+      domains: ["bat.bing.com"]
+    },
+    {
+      id: "tiktok-pixel",
+      label: "TikTok Pixel",
+      domains: ["analytics.tiktok.com", "business-api.tiktok.com", "ads.tiktok.com"]
+    },
+    {
+      id: "baidu-tongji",
+      label: "\u767E\u5EA6\u7EDF\u8BA1",
+      domains: ["hm.baidu.com", "hmcdn.baidu.com", "tongji.baidu.com"]
+    },
+    {
+      id: "hotjar",
+      label: "Hotjar",
+      domains: ["hotjar.com", "hotjar.io"]
+    }
+  ];
+  var TRACKER_PATH_PATTERNS = [
+    { host: "facebook.com", pattern: /^\/tr(?:\/|$)/i },
+    { host: "google.com", pattern: /^\/(?:ads|pagead|ccm)(?:\/|$)/i }
+  ];
+  function trackerHostMatch(hostname) {
+    const host = String(hostname || "").toLowerCase().replace(/\.$/, "");
+    if (!host) return false;
+    for (const group of TRACKER_GROUPS) {
+      for (const domain of group.domains) {
+        if (host === domain || host.endsWith("." + domain)) return true;
+      }
+    }
+    return false;
+  }
+  function trackerUrlMatch(value, base) {
+    let url;
+    try {
+      url = new URL(String(value || ""), base);
+    } catch (e) {
+      return false;
+    }
+    const host = url.hostname.toLowerCase().replace(/\.$/, "");
+    if (trackerHostMatch(host)) return true;
+    for (const item of TRACKER_PATH_PATTERNS) {
+      if ((host === item.host || host.endsWith("." + item.host)) && item.pattern.test(url.pathname)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  function trackerWebRequestRules() {
+    const rules2 = [];
+    for (const group of TRACKER_GROUPS) {
+      for (const domain of group.domains) {
+        rules2.push({ selector: "*://*." + domain + "/*", action: "cancel" });
+      }
+    }
+    for (const selector of [
+      "*://*.facebook.com/tr*",
+      "*://*.google.com/ads/*",
+      "*://*.google.com/pagead/*",
+      "*://*.google.com/ccm/*"
+    ]) {
+      rules2.push({ selector, action: "cancel" });
+    }
+    return rules2;
+  }
+
+  // src/tracker-blocker.ts
+  var installedRealms8 = /* @__PURE__ */ new WeakSet();
+  function urlOf(value) {
+    if (typeof value === "string") return value;
+    if (value && typeof value === "object") {
+      if (typeof value.url === "string") return value.url;
+      if (typeof value.href === "string") return value.href;
+    }
+    return String(value || "");
+  }
+  function isBlocked(G, value) {
+    let base = "";
+    try {
+      base = String(G.location && G.location.href || "");
+    } catch (e) {
+    }
+    return trackerUrlMatch(urlOf(value), base);
+  }
+  function replaceFunction(owner, name, wrap) {
+    if (!owner) return;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(owner, name);
+      const native = desc && typeof desc.value === "function" ? desc.value : owner[name];
+      if (typeof native !== "function") return;
+      if (desc && desc.configurable === false) return;
+      const value = wrap(native);
+      if (desc) Object.defineProperty(owner, name, { ...desc, value });
+      else owner[name] = value;
+    } catch (e) {
+    }
+  }
+  function rejectFetch(G) {
+    const Ctor = typeof G.Promise === "function" ? G.Promise : Promise;
+    const Err = typeof G.TypeError === "function" ? G.TypeError : TypeError;
+    return Ctor.reject(new Err("Failed to fetch"));
+  }
+  function patchFetch(G) {
+    replaceFunction(G, "fetch", (native) => new Proxy(native, {
+      apply(target, thisArg, args) {
+        try {
+          if (isBlocked(G, args[0])) return rejectFetch(G);
+        } catch (e) {
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    }));
+  }
+  function patchXHR(G) {
+    const XHR = G.XMLHttpRequest;
+    if (!XHR || !XHR.prototype) return;
+    const blocked = /* @__PURE__ */ new WeakMap();
+    replaceFunction(XHR.prototype, "open", (native) => new Proxy(native, {
+      apply(target, thisArg, args) {
+        try {
+          blocked.set(thisArg, isBlocked(G, args[1]));
+        } catch (e) {
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    }));
+    replaceFunction(XHR.prototype, "send", (native) => new Proxy(native, {
+      apply(target, thisArg, args) {
+        if (blocked.get(thisArg)) {
+          blocked.delete(thisArg);
+          const fire = () => {
+            try {
+              thisArg.dispatchEvent(new G.Event("error"));
+            } catch (e) {
+            }
+            try {
+              thisArg.dispatchEvent(new G.Event("loadend"));
+            } catch (e) {
+            }
+          };
+          try {
+            G.setTimeout(fire, 0);
+          } catch (e) {
+            fire();
+          }
+          return;
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    }));
+  }
+  function patchSendBeacon(G) {
+    const proto = G.Navigator && G.Navigator.prototype;
+    replaceFunction(proto, "sendBeacon", (native) => new Proxy(native, {
+      apply(target, thisArg, args) {
+        try {
+          if (isBlocked(G, args[0])) return false;
+        } catch (e) {
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    }));
+  }
+  function patchUrlSetter(G, proto, prop) {
+    if (!proto) return;
+    try {
+      const desc = Object.getOwnPropertyDescriptor(proto, prop);
+      if (!desc || typeof desc.set !== "function" || desc.configurable === false) return;
+      const nativeSet = desc.set;
+      const wrapped = new Proxy(nativeSet, {
+        apply(target, thisArg, args) {
+          try {
+            if (isBlocked(G, args[0])) {
+              const fire = () => {
+                try {
+                  thisArg.dispatchEvent(new G.Event("error"));
+                } catch (e) {
+                }
+              };
+              try {
+                G.setTimeout(fire, 0);
+              } catch (e) {
+                fire();
+              }
+              return;
+            }
+          } catch (e) {
+          }
+          return Reflect.apply(target, thisArg, args);
+        }
+      });
+      Object.defineProperty(proto, prop, { ...desc, set: wrapped });
+    } catch (e) {
+    }
+  }
+  function patchSetAttribute(G) {
+    const proto = G.Element && G.Element.prototype;
+    replaceFunction(proto, "setAttribute", (native) => new Proxy(native, {
+      apply(target, thisArg, args) {
+        try {
+          const name = String(args[0] || "").toLowerCase();
+          const tag = String(thisArg && thisArg.tagName || "").toUpperCase();
+          if (name === "src" && (tag === "IMG" || tag === "SCRIPT" || tag === "IFRAME") && isBlocked(G, args[1])) {
+            if (tag === "IMG") {
+              try {
+                G.setTimeout(() => {
+                  try {
+                    thisArg.dispatchEvent(new G.Event("error"));
+                  } catch (e) {
+                  }
+                }, 0);
+              } catch (e) {
+              }
+            }
+            return;
+          }
+        } catch (e) {
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    }));
+  }
+  function installTrackerBlocking(G) {
+    if (!G || installedRealms8.has(G)) return;
+    try {
+      patchFetch(G);
+      patchXHR(G);
+      patchSendBeacon(G);
+      patchUrlSetter(G, G.HTMLImageElement && G.HTMLImageElement.prototype, "src");
+      patchUrlSetter(G, G.HTMLScriptElement && G.HTMLScriptElement.prototype, "src");
+      patchSetAttribute(G);
+      installedRealms8.add(G);
+    } catch (e) {
+    }
+  }
+
   // src/ua.ts
   var UA_PRESETS = [
     {
@@ -4492,14 +4796,14 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
   }
 
   // src/worker.ts
-  var installedRealms8 = /* @__PURE__ */ new WeakSet();
+  var installedRealms9 = /* @__PURE__ */ new WeakSet();
   var MAX_TRACKED_BLOBS = 128;
   function installWorkerIdentityProtection(realm, localeProfile, builtUA, gpc = false) {
-    if (!realm || installedRealms8.has(realm)) return;
+    if (!realm || installedRealms9.has(realm)) return;
     if (!localeProfile && !builtUA && !gpc) return;
     try {
       install7(realm, localeProfile, builtUA, gpc);
-      installedRealms8.add(realm);
+      installedRealms9.add(realm);
     } catch (e) {
     }
   }
@@ -4732,7 +5036,17 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
       }
       if (features.fonts) {
         try {
-          installFontProtection({ ...base, seed: keys.fonts });
+          installFontProtection({
+            ...base,
+            seed: keys.fonts,
+            removeChineseFonts: features.removeChineseFonts
+          });
+        } catch (e) {
+        }
+      }
+      if (features.blockTrackers) {
+        try {
+          installTrackerBlocking(realm);
         } catch (e) {
         }
       }
@@ -5068,6 +5382,8 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     ipSpoof: true,
     languageSpoof: false,
     blockThirdPartyCookies: false,
+    blockTrackers: false,
+    removeChineseFonts: false,
     fixWindowSize: true,
     globalPrivacyControl: true,
     uaPreset: "native"
@@ -5134,9 +5450,11 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTH
     canvas: ["\u753B\u5E03\u6307\u7EB9", "\u4E3A\u6BCF\u4E2A\u753B\u5E03\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u540C\u4E00\u753B\u5E03\u91CD\u590D\u8BFB\u53D6\u548C\u5BFC\u51FA\u7ED3\u679C\u4E00\u81F4\u3002"],
     audio: ["\u97F3\u9891\u6307\u7EB9", "\u4E3A\u97F3\u9891\u8BFB\u53D6\u7ED3\u679C\u52A0\u5165\u8F7B\u5FAE\u5DEE\u5F02\uFF0C\u6B63\u5E38\u64AD\u653E\u4FDD\u6301\u539F\u6837\u3002"],
     fonts: ["\u5B57\u4F53\u5217\u8868", "\u6309 Windows\u3001macOS\u3001Linux \u7684\u9ED8\u8BA4\u5B57\u4F53\u5217\u8868\u8FD4\u56DE\u7ED3\u679C\u3002"],
+    removeChineseFonts: ["\u5B57\u4F53\u5217\u8868\u53BB\u9664\u4E2D\u6587\u5B57\u4F53", "\u4ECE\u4F2A\u88C5\u5B57\u4F53\u5217\u8868\u4E2D\u6392\u9664 Microsoft YaHei\u3001SimSun\u3001FangSong\u3001Microsoft JhengHei \u7B49\u4E2D\u6587\u5B57\u4F53\u3002"],
     ipSpoof: ["\u65F6\u533A\u4E0E\u5B9A\u4F4D", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u65F6\u533A\u548C\u5B9A\u4F4D\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     languageSpoof: ["\u8BED\u8A00\u4F2A\u88C5", "\u6839\u636E\u51FA\u53E3 IP \u5339\u914D\u9875\u9762\u8BED\u8A00\u4E0E\u8BED\u97F3\u5408\u6210\u97F3\u8272\uFF1B\u67E5\u8BE2\u5931\u8D25\u65F6\u7EE7\u7EED\u4F7F\u7528\u6700\u8FD1\u4E00\u6B21\u7ED3\u679C\u3002"],
     blockThirdPartyCookies: ["\u963B\u6B62\u7B2C\u4E09\u65B9 Cookie", "\u53EA\u5C4F\u853D\u7B2C\u4E09\u65B9\u5D4C\u5165\u5185\u5BB9\u7684\u9875\u9762 Cookie \u8BFB\u5199\uFF0C\u7F51\u7EDC\u8BF7\u6C42\u4E2D\u7684 Cookie \u4FDD\u6301\u539F\u6837\u3002"],
+    blockTrackers: ["\u62E6\u622A\u8FFD\u8E2A\u5668", "\u62E6\u622A Google Analytics\u3001Google Ads\u3001Meta Pixel\u3001Microsoft Ads\u3001TikTok Pixel\u3001\u767E\u5EA6\u7EDF\u8BA1\u4E0E Hotjar \u7684\u8BF7\u6C42\u3002"],
     webrtc: ["WebRTC \u9632\u62A4", "\u963B\u6B62\u7F51\u9875\u5EFA\u7ACB WebRTC \u8FDE\u63A5\uFF0C\u53EF\u80FD\u5F71\u54CD\u7F51\u9875\u901A\u8BDD\u3002"],
     diag: ["\u8BCA\u65AD\u7EDF\u8BA1", "\u8BB0\u5F55\u753B\u5E03\u76F8\u5173\u63A5\u53E3\u7684\u8C03\u7528\u6B21\u6570\u548C\u4FDD\u62A4\u72B6\u6001\uFF0C\u4E0D\u4FDD\u5B58\u7ED8\u5236\u5185\u5BB9\u6216\u56FE\u50CF\u3002"],
     fixWindowSize: ["\u7A97\u53E3\u5C3A\u5BF8\u6821\u6B63", "\u68C0\u6D4B\u5230\u4E0D\u53EF\u80FD\u7684\u7A97\u53E3\u4E0E\u5C4F\u5E55\u5C3A\u5BF8\u5173\u7CFB\u65F6\u751F\u6210\u4E00\u81F4\u8BFB\u6570\u3002"],
@@ -5474,9 +5792,23 @@ select { width: 100%; box-sizing: border-box; padding: 7px 8px; border-radius: 7
     if (rtc) ensureFrameListener();
   }
   function needsRuntime(settings) {
-    return settings.canvas || settings.audio || settings.fonts || settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies || settings.fixWindowSize || settings.globalPrivacyControl || settings.uaPreset !== "native";
+    return settings.canvas || settings.audio || settings.fonts || settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies || settings.blockTrackers || settings.removeChineseFonts || settings.fixWindowSize || settings.globalPrivacyControl || settings.uaPreset !== "native";
+  }
+  function enableTrackerWebRequest(settings) {
+    if (!settings.blockTrackers || typeof GM_webRequest !== "function") return;
+    try {
+      if (page.top !== page) return;
+    } catch (e) {
+      return;
+    }
+    try {
+      GM_webRequest(trackerWebRequestRules(), () => {
+      });
+    } catch (e) {
+    }
   }
   if (active) enableRTC(active);
+  if (active?.enabled) enableTrackerWebRequest(active);
   if (active?.enabled && needsRuntime(active)) {
     try {
       const session = loadSession();

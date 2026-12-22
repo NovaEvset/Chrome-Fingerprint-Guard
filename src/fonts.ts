@@ -200,23 +200,43 @@ function buildOrder(defaults: readonly string[], orderKey: Uint8Array): Map<stri
   return order;
 }
 
+const CHINESE_FONT_KEYS = new Set<string>([
+  'microsoft yahei', 'microsoft yahei ui', 'microsoft jhenghei', 'microsoft jhenghei ui',
+  'simsun', 'nsimsun', 'simhei', 'fangsong', 'kaiti', 'dengxian',
+  'mingliu', 'mingliu-extb', 'mingliu_hkscs', 'mingliu_hkscs-extb', 'pmingliu',
+  'hiragino sans gb', 'pingfang hk', 'pingfang sc', 'pingfang tc',
+  'songti sc', 'stheiti', 'kaiti sc', 'heiti sc', 'stfangsong', 'stkaiti', 'stsong',
+  'noto sans cjk sc', 'noto sans cjk tc', 'noto serif cjk sc',
+  'noto sans mono cjk sc', 'wenquanyi micro hei', 'wenquanyi zen hei'
+].map(normalizeFamily));
+
+function isChineseFont(key: string): boolean {
+  return CHINESE_FONT_KEYS.has(key);
+}
+
 function buildState(options: PatchOptions): FontState {
   const platform = resolvePlatform(options);
   const seed = options && options.seed instanceof Uint8Array
     ? options.seed
     : new Uint8Array(0);
+  const removeChineseFonts = !!(options && options.removeChineseFonts);
 
   const seen = new Set<string>();
   const defaults: string[] = [];
   for (const name of PLATFORM_FONTS[platform]) {
     const key = normalizeFamily(name);
     if (!key || seen.has(key)) continue;
+    if (removeChineseFonts && isChineseFont(key)) continue;
     seen.add(key);
     defaults.push(name);
   }
 
   const allowed = new Set<string>(seen);
-  for (const name of GENERIC_FAMILIES) allowed.add(normalizeFamily(name));
+  for (const name of GENERIC_FAMILIES) {
+    const key = normalizeFamily(name);
+    if (removeChineseFonts && isChineseFont(key)) continue;
+    allowed.add(key);
+  }
 
   const orderKey = hmacSha256(seed, 'fp-guard/fonts/order-v1');
   const fallbackKey = hmacSha256(seed, 'fp-guard/fonts/fallback-v1');

@@ -8,7 +8,7 @@ assert.match(metadata, /@run-at\s+document-start/);
 assert.match(metadata, /@sandbox\s+raw/);
 assert.doesNotMatch(metadata, /@noframes|@require/);
 assert.match(metadata, /@connect\s+ipwho\.is/);
-for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener', 'GM_xmlhttpRequest']) {
+for (const api of ['unsafeWindow', 'GM_registerMenuCommand', 'GM_getValue', 'GM_setValue', 'GM_addValueChangeListener', 'GM_xmlhttpRequest', 'GM_webRequest']) {
   assert.match(metadata, new RegExp(`@grant\\s+${api}\\b`));
 }
 assert.doesNotMatch(INJECT, /chrome\.(storage|privacy|scripting|runtime)|__FP_SESSION__|__FP_CONFIG__/);
@@ -17,8 +17,8 @@ assert.ok(configStart > 0 && configStart < INJECT.indexOf('/* tldts /'));
 const configBlock = INJECT.slice(configStart, INJECT.indexOf('};', configStart) + 2);
 for (const line of ['enabled: true', 'canvas: true', 'audio: true', 'fonts: true',
   'webrtc: true', 'diag: false', 'ipSpoof: true', 'languageSpoof: false',
-  'blockThirdPartyCookies: false', 'fixWindowSize: true',
-  'globalPrivacyControl: true', 'uaPreset: 0']) {
+  'blockThirdPartyCookies: false', 'blockTrackers: false', 'removeChineseFonts: false',
+  'fixWindowSize: true', 'globalPrivacyControl: true', 'uaPreset: 0']) {
   assert.match(configBlock, new RegExp(line.replace(':', ':\\s*')));
 }
 assert.match(configBlock, /\/\/.*bool/);
@@ -73,10 +73,12 @@ try {
   const originalAudio = await audio();
   assert.ok(originalAudio.length);
   await open();
-  assert.equal(await page.getByRole('checkbox').count(), 11);
+  assert.equal(await page.getByRole('checkbox').count(), 13);
   assert.equal(await page.locator('#diag').isChecked(), false);
   assert.equal(await page.locator('#ipSpoof').isChecked(), true);
   assert.equal(await page.locator('#languageSpoof').isChecked(), false);
+  assert.equal(await page.locator('#blockTrackers').isChecked(), false);
+  assert.equal(await page.locator('#removeChineseFonts').isChecked(), false);
   assert.equal(await page.locator('#fixWindowSize').isChecked(), true);
   assert.equal(await page.locator('#globalPrivacyControl').isChecked(), true);
   assert.match(await page.locator('dialog').innerText(), /会话 [0-9a-f]{8}/);

@@ -3,6 +3,7 @@ import { registerPanel } from './panel';
 import { readProfileState, refreshProfile, refreshProfileIfStale } from './profile-store';
 import { loadSession } from './session';
 import { options, readSettings, type Settings } from './settings';
+import { trackerWebRequestRules } from './trackers';
 import { installWebRTC } from './webrtc-guard';
 
 const page = unsafeWindow;
@@ -42,10 +43,24 @@ function enableRTC(settings: Settings) {
 function needsRuntime(settings: Settings) {
   return settings.canvas || settings.audio || settings.fonts ||
     settings.ipSpoof || settings.languageSpoof || settings.blockThirdPartyCookies ||
+    settings.blockTrackers || settings.removeChineseFonts ||
     settings.fixWindowSize || settings.globalPrivacyControl || settings.uaPreset !== 'native';
 }
 
+function enableTrackerWebRequest(settings: Settings) {
+  if (!settings.blockTrackers || typeof GM_webRequest !== 'function') return;
+  try {
+    if (page.top !== page) return;
+  } catch (e) {
+    return;
+  }
+  try {
+    GM_webRequest(trackerWebRequestRules(), () => {});
+  } catch (e) {}
+}
+
 if (active) enableRTC(active);
+if (active?.enabled) enableTrackerWebRequest(active);
 if (active?.enabled && needsRuntime(active)) {
   try {
     const session = loadSession();

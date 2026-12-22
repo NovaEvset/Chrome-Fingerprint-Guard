@@ -10,6 +10,7 @@ import { installSpeechSynthesisProtection } from './speech';
 import { detectPlatform, deriveSiteKeys } from './session';
 import { getFingerprintContextId, getOwnSiteId, getTopLevelSiteId } from './site';
 import { installThirdPartyCookieGuard } from './third-party-cookies';
+import { installTrackerBlocking } from './tracker-blocker';
 import { installUA, presetPlatform, type BuiltUA } from './ua';
 import { defineNativeGetter } from './native';
 import { installWorkerIdentityProtection } from './worker';
@@ -56,7 +57,16 @@ export function install(G: Window & typeof globalThis, features: Settings, sessi
       try { installAudioProtection({ ...base, seed: keys.audio }); } catch (e) {}
     }
     if (features.fonts) {
-      try { installFontProtection({ ...base, seed: keys.fonts }); } catch (e) {}
+      try {
+        installFontProtection({
+          ...base,
+          seed: keys.fonts,
+          removeChineseFonts: features.removeChineseFonts
+        });
+      } catch (e) {}
+    }
+    if (features.blockTrackers) {
+      try { installTrackerBlocking(realm); } catch (e) {}
     }
     let builtUA: BuiltUA | null = null;
     if (uaPreset !== 'native') {
