@@ -25,7 +25,7 @@
 
 ## 安装与构建
 
-从 Release 下载 `fp-guard-extension-v0.7.8.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
+从 Release 下载 `fp-guard-extension-v0.7.9.zip`，解压后在 `chrome://extensions` 开启开发者模式并加载已解压扩展。
 
 ```bash
 npm install
