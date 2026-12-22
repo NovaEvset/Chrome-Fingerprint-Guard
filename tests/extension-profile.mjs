@@ -405,6 +405,7 @@ try {
 
   const controls = await popup.evaluate(() => ({
     ids: ['ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'uaPreset',
+      'blockTrackers', 'removeChineseFonts',
       'refresh-profile', 'profile-status', 'clearCacheOnExit']
       .map((id) => !!document.getElementById(id)),
     absent: ['fixWindowSize', 'geometry-diagnostics'].map((id) => !document.getElementById(id)),
@@ -420,6 +421,8 @@ try {
     defaults.settings.ipSpoof === true &&
     defaults.settings.languageSpoof === false &&
     defaults.settings.blockThirdPartyCookies === false &&
+    defaults.settings.blockTrackers === false &&
+    defaults.settings.removeChineseFonts === false &&
     defaults.settings.clearCacheOnExit === false &&
     !('fixWindowSize' in defaults.settings) &&
     defaults.settings.uaPreset === 'native', JSON.stringify(defaults.settings));
@@ -512,7 +515,7 @@ try {
   const settings1 = {
     enabled: true, canvas: true, webgl: true, audio: true, fonts: true,
     webrtc: false, diag: false, ipSpoof: true, languageSpoof: true, uaPreset: 'win',
-    blockThirdPartyCookies: false
+    blockThirdPartyCookies: false, blockTrackers: true, removeChineseFonts: true
   };
   const settingsNeither = {
     ...settings1, ipSpoof: false, languageSpoof: false, uaPreset: 'native'
@@ -562,10 +565,26 @@ try {
   const js1 = await scripts();
   check('settings register profile, UA and language files',
     js1.includes('configs/15.js') && js1.includes('configs/ip-on.js') &&
-    js1.includes('configs/language-on.js') &&
+    js1.includes('configs/language-on.js') && js1.includes('configs/no-chinese-fonts.js') &&
     !js1.includes('configs/cookies-on.js') && !js1.includes('configs/geometry-on.js') &&
     js1.includes('profiles/region-197.js') && js1.includes('profiles/ua-win.js') &&
     js1.includes('inject.js'), JSON.stringify(js1));
+  const trackerRules = await popup.evaluate(async () => {
+    const rules = await chrome.declarativeNetRequest.getDynamicRules();
+    return rules.filter((rule) => rule.id >= 1100 && rule.id < 1200).map((rule) => ({
+      action: rule.action && rule.action.type,
+      domains: rule.condition && rule.condition.requestDomains || [],
+      filter: rule.condition && rule.condition.urlFilter || ''
+    }));
+  });
+  const blockedDomains = trackerRules.flatMap((rule) => rule.domains);
+  check('tracker blocking rules cover requested providers',
+    trackerRules.every((rule) => rule.action === 'block') &&
+    ['google-analytics.com', 'doubleclick.net', 'connect.facebook.net', 'bat.bing.com',
+      'analytics.tiktok.com', 'hm.baidu.com', 'hotjar.com'].every((domain) =>
+      blockedDomains.includes(domain)) &&
+    trackerRules.some((rule) => rule.filter.includes('facebook.com/tr')),
+    JSON.stringify(trackerRules));
   check('header rules count matches UA, client hints and language',
     applied1.rules.applied && applied1.rules.headers === 4, JSON.stringify(applied1.rules));
 
@@ -573,6 +592,20 @@ try {
   await page.waitForTimeout(700);
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(700);
+
+  const chineseFonts = await page.evaluate(() => ({
+    yahei: document.fonts.check('16px "Microsoft YaHei"'),
+    simsun: document.fonts.check('16px "SimSun"'),
+    fangsong: document.fonts.check('16px "FangSong"'),
+    jhenghei: document.fonts.check('16px "Microsoft JhengHei"'),
+    segoe: document.fonts.check('16px "Segoe UI"'),
+    arial: document.fonts.check('16px "Arial"')
+  }));
+  check('Chinese fonts are removed from the spoofed font list',
+    chineseFonts.yahei === false && chineseFonts.simsun === false &&
+    chineseFonts.fangsong === false && chineseFonts.jhenghei === false &&
+    chineseFonts.segoe === true && chineseFonts.arial === true,
+    JSON.stringify(chineseFonts));
 
   let topLog = latestTop();
   check('DNR rewrites User-Agent, Client Hints and Accept-Language headers',
