@@ -57,6 +57,7 @@ import { installWorkerIdentityProtection } from './worker';
     audio: CFG.audio !== false,
     webgl: CFG.webgl !== false,
     fonts: CFG.fonts !== false,
+    removeChineseFonts: CFG.removeChineseFonts === true,
     ipSpoof: CFG.ipSpoof === true && !!region,
     languageSpoof: CFG.languageSpoof === true && !!region,
     cookies: CFG.cookies === true,
@@ -94,7 +95,13 @@ import { installWorkerIdentityProtection } from './worker';
       } catch (e) {}
     }
     if (features.fonts) {
-      try { installFontProtection({ ...base, seed: keys.fonts }); } catch (e) {}
+      try {
+        installFontProtection({
+          ...base,
+          seed: keys.fonts,
+          removeChineseFonts: features.removeChineseFonts
+        });
+      } catch (e) {}
     }
     let builtUA: BuiltUA | null = null;
     if (features.uaPreset !== 'native') {

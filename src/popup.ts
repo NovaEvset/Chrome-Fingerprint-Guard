@@ -13,15 +13,19 @@ const DEFAULT_SETTINGS = {
   languageSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
+  blockTrackers: false,
+  removeChineseFonts: false,
   clearCacheOnExit: false
 };
 
 const BROWSING_DATA_PERMISSION = 'browsingData';
 const $ = (id) => document.getElementById(id);
 const FIELDS = ['enabled', 'canvas', 'webgl', 'audio', 'fonts', 'webrtc', 'diag',
-  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'clearCacheOnExit'];
+  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'blockTrackers',
+  'removeChineseFonts', 'clearCacheOnExit'];
 const FEATURE_KEYS = ['canvas', 'webgl', 'audio', 'fonts', 'webrtc',
-  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'clearCacheOnExit'];
+  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'blockTrackers',
+  'removeChineseFonts', 'clearCacheOnExit'];
 const DIAG_APIS = ['getImageData', 'toDataURL', 'toBlob', 'convertToBlob', 'transferToImageBitmap'];
 let diagData = null;
 let diagError = '';
@@ -54,6 +58,8 @@ function collect() {
     languageSpoof: $('languageSpoof').checked,
     uaPreset: normalizeUAPreset($('uaPreset').value),
     blockThirdPartyCookies: $('blockThirdPartyCookies').checked,
+    blockTrackers: $('blockTrackers').checked,
+    removeChineseFonts: $('removeChineseFonts').checked,
     clearCacheOnExit: $('clearCacheOnExit').checked
   };
 }
@@ -216,7 +222,8 @@ function renderRules() {
     el.textContent = '网络规则未完全生效：' + rulesData.error;
   } else {
     el.textContent = '网络规则已生效（请求信息 ' + (rulesData.headers || 0) +
-      ' 项，第三方 Cookie 站点 ' + (rulesData.cookieSites || 0) + ' 个）。';
+      ' 项，第三方 Cookie 站点 ' + (rulesData.cookieSites || 0) +
+      ' 个，追踪器规则 ' + (rulesData.trackers || 0) + ' 项）。';
   }
 }
 

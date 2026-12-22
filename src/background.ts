@@ -5,6 +5,7 @@ import {
   profileFromStored, profileRegion, type StoredProfile
 } from './ip-profile';
 import { hostClassForIp, hostFromUrl, hostPattern } from './host-class';
+import { TRACKER_GROUPS, TRACKER_URL_FILTERS } from './trackers';
 import { buildUAPreset, normalizeUAPreset } from './ua';
 
 const SCRIPT_ID = 'fp-main';
@@ -38,6 +39,8 @@ const DEFAULT_SETTINGS = {
   languageSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
+  blockTrackers: false,
+  removeChineseFonts: false,
   clearCacheOnExit: false
 };
 
@@ -51,7 +54,7 @@ let profileState = { status: 'idle', profile: null, checkedAt: 0, error: null };
 let profileRefreshInFlight = null;
 let topSites = [];
 let nativeHosts = new Set();
-let ruleStatus = { applied: false, error: null, cookieSites: 0, headers: 0 };
+let ruleStatus = { applied: false, error: null, cookieSites: 0, headers: 0, trackers: 0 };
 let webrtcPolicy = {
   supported: false,
   desired: false,
@@ -79,6 +82,8 @@ function normalize(input) {
       : false,
     uaPreset: normalizeUAPreset(s.uaPreset),
     blockThirdPartyCookies: s.blockThirdPartyCookies === true,
+    blockTrackers: s.blockTrackers === true,
+    removeChineseFonts: s.removeChineseFonts === true,
     clearCacheOnExit: s.clearCacheOnExit === true
   };
 }
@@ -533,21 +538,57 @@ function buildCookieRules() {
   return rules;
 }
 
-async function applyRules(addRules, cookieSites, headers) {
+function buildTrackerRules() {
+  const rules = [];
+  if (!settings.enabled || !settings.blockTrackers) return rules;
+  let id = 1100;
+  for (const group of TRACKER_GROUPS) {
+    if (id > 1199) break;
+    rules.push({
+      id: id++,
+      priority: 1,
+      action: { type: 'block' },
+      condition: {
+        requestDomains: [...group.domains],
+        resourceTypes: ALL_RESOURCE_TYPES
+      }
+    });
+  }
+  for (const filter of TRACKER_URL_FILTERS) {
+    if (id > 1199) break;
+    rules.push({
+      id: id++,
+      priority: 1,
+      action: { type: 'block' },
+      condition: {
+        urlFilter: filter,
+        resourceTypes: ALL_RESOURCE_TYPES
+      }
+    });
+  }
+  return rules;
+}
+
+async function applyRules(addRules, cookieSites, headers, trackers) {
   if (!chrome.declarativeNetRequest) {
-    ruleStatus = { applied: false, error: 'declarativeNetRequest 不可用', cookieSites: 0, headers: 0 };
+    ruleStatus = {
+      applied: false, error: 'declarativeNetRequest 不可用',
+      cookieSites: 0, headers: 0, trackers: 0
+    };
     return ruleStatus;
   }
   const existing = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = ruleIdRange(existing);
   await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
-  ruleStatus = { applied: true, error: null, cookieSites, headers };
+  ruleStatus = { applied: true, error: null, cookieSites, headers, trackers: trackers || 0 };
   return ruleStatus;
 }
 
 async function syncNetworkRulesOnce() {
   const headerRules = buildHeaderRules();
   const cookieRules = buildCookieRules();
+  const trackerRules = buildTrackerRules();
+  const ruleBase = [...trackerRules, ...cookieRules];
   const cookieSites = Math.floor(cookieRules.length / 2);
   const attempts = [
     headerRules,
@@ -558,7 +599,8 @@ async function syncNetworkRulesOnce() {
   for (let i = 0; i < attempts.length; i++) {
     const headers = attempts[i];
     try {
-      await applyRules([...headers, ...cookieRules], cookieSites, headers.length);
+      await applyRules([...headers, ...ruleBase], cookieSites, headers.length,
+        trackerRules.length);
       if (i > 0) {
         ruleStatus.error = '浏览器标识请求信息未完全生效：' +
           String((lastError && lastError.message) || lastError);
@@ -569,20 +611,24 @@ async function syncNetworkRulesOnce() {
     }
   }
   try {
-    await applyRules([], 0, 0);
+    await applyRules([], 0, 0, 0);
   } catch (e) {}
   ruleStatus = {
     applied: false,
     error: String((lastError && lastError.message) || lastError),
     cookieSites: 0,
-    headers: 0
+    headers: 0,
+    trackers: 0
   };
   return ruleStatus;
 }
 
 function syncNetworkRules() {
   const run = () => syncNetworkRulesOnce().catch((e) => {
-    ruleStatus = { applied: false, error: String((e && e.message) || e), cookieSites: 0, headers: 0 };
+    ruleStatus = {
+      applied: false, error: String((e && e.message) || e),
+      cookieSites: 0, headers: 0, trackers: 0
+    };
   });
   ruleQueue = ruleQueue.then(run, run);
   return ruleQueue;
@@ -740,6 +786,9 @@ async function buildInjectionFiles(includeIp) {
     if (includeIp && settings.ipSpoof) files.push('configs/ip-on.js');
     if (includeIp && settings.languageSpoof) files.push('configs/language-on.js');
     if (settings.blockThirdPartyCookies) files.push('configs/cookies-on.js');
+    if (settings.fonts && settings.removeChineseFonts) {
+      files.push('configs/no-chinese-fonts.js');
+    }
     if (includeIp) files.push(...regionFiles());
     files.push(...uaFiles());
   }

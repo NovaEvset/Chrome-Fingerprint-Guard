@@ -172,7 +172,7 @@ try {
   await popup.waitForTimeout(700);
   const fields = await popup.evaluate(() =>
     ['enabled', 'canvas', 'webgl', 'audio', 'fonts', 'webrtc', 'diag',
-      'ipSpoof', 'languageSpoof']
+      'ipSpoof', 'languageSpoof', 'blockTrackers', 'removeChineseFonts']
       .map((id) => !!document.getElementById(id)));
   check('popup exposes all controls', fields.every(Boolean), JSON.stringify(fields));
   check('popup has no old seed reset control',

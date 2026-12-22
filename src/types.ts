@@ -16,6 +16,8 @@ export interface PatchOptions {
   /** Same-origin realm to patch. Defaults to the current globalThis. */
   realm?: any;
   diag?: DiagState;
+  /** Exclude Chinese families from the spoofed font surface. */
+  removeChineseFonts?: boolean;
 }
 
 export interface SiteKeys {
