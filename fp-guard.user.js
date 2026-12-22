@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         FP Guard
 // @namespace    urn:fp-guard:userscript
-// @version      0.7.8
+// @version      0.7.9
 // @description  按顶级站点与出口 IP 保护 Canvas、Audio、字体、时区、语言、定位与窗口环境。
 // @match        http://*/*
 // @match        https://*/*
