@@ -173,9 +173,23 @@ try {
   await popup.waitForTimeout(700);
   const fields = await popup.evaluate(() =>
     ['enabled', 'canvas', 'webgl', 'audio', 'fonts', 'webrtc', 'diag',
-      'ipSpoof', 'languageSpoof', 'blockTrackers', 'removeChineseFonts']
+      'ipSpoof', 'languageSpoof', 'globalSpoof', 'blockTrackers', 'removeChineseFonts']
       .map((id) => !!document.getElementById(id)));
   check('popup exposes all controls', fields.every(Boolean), JSON.stringify(fields));
+  const panel = await popup.evaluate(() => ({
+    dividers: document.querySelectorAll('.checks hr.divider').length,
+    tags: Array.from(document.querySelectorAll('.checks .tag')).map((tag) => ({
+      text: tag.textContent.trim(),
+      id: tag.closest('label')?.querySelector('input')?.id || ''
+    }))
+  }));
+  const taggedIds = ['removeChineseFonts', 'languageSpoof', 'globalSpoof',
+    'blockThirdPartyCookies', 'blockTrackers', 'diag', 'clearCacheOnExit'];
+  check('popup uses dividers and marks optional settings experimental',
+    panel.dividers >= 3 && panel.tags.length === taggedIds.length &&
+    panel.tags.every((item) => item.text === '实验性' && taggedIds.includes(item.id)) &&
+    taggedIds.every((id) => panel.tags.some((item) => item.id === id)),
+    JSON.stringify(panel));
   check('popup has no old seed reset control',
     !(await popup.evaluate(() => !!document.getElementById('reset'))));
   const status = await readStatus(popup);

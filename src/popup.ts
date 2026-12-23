@@ -11,6 +11,7 @@ const DEFAULT_SETTINGS = {
   diag: false,
   ipSpoof: true,
   languageSpoof: false,
+  globalSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
   blockTrackers: false,
@@ -21,10 +22,10 @@ const DEFAULT_SETTINGS = {
 const BROWSING_DATA_PERMISSION = 'browsingData';
 const $ = (id) => document.getElementById(id);
 const FIELDS = ['enabled', 'canvas', 'webgl', 'audio', 'fonts', 'webrtc', 'diag',
-  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'blockTrackers',
+  'ipSpoof', 'languageSpoof', 'globalSpoof', 'blockThirdPartyCookies', 'blockTrackers',
   'removeChineseFonts', 'clearCacheOnExit'];
 const FEATURE_KEYS = ['canvas', 'webgl', 'audio', 'fonts', 'webrtc',
-  'ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'blockTrackers',
+  'ipSpoof', 'languageSpoof', 'globalSpoof', 'blockThirdPartyCookies', 'blockTrackers',
   'removeChineseFonts', 'clearCacheOnExit'];
 const DIAG_APIS = ['getImageData', 'toDataURL', 'toBlob', 'convertToBlob', 'transferToImageBitmap'];
 let diagData = null;
@@ -56,6 +57,7 @@ function collect() {
     diag: $('diag').checked,
     ipSpoof: $('ipSpoof').checked,
     languageSpoof: $('languageSpoof').checked,
+    globalSpoof: $('globalSpoof').checked,
     uaPreset: normalizeUAPreset($('uaPreset').value),
     blockThirdPartyCookies: $('blockThirdPartyCookies').checked,
     blockTrackers: $('blockTrackers').checked,
@@ -261,6 +263,10 @@ function render() {
   }
   if ($('diag')) $('diag').disabled = !settings.enabled || !!busy;
   if ($('uaPreset')) $('uaPreset').disabled = !settings.enabled || !!busy;
+  if ($('globalSpoof')) {
+    $('globalSpoof').disabled = !settings.enabled || !!busy ||
+      (!settings.ipSpoof && !settings.languageSpoof);
+  }
   if ($('refresh-profile')) {
     $('refresh-profile').disabled = !settings.enabled || !!busy ||
       (!settings.ipSpoof && !settings.languageSpoof);
@@ -304,6 +310,9 @@ async function load() {
   settings = { ...DEFAULT_SETTINGS, ...stored };
   if (typeof stored.languageSpoof !== 'boolean') {
     settings.languageSpoof = false;
+  }
+  if (typeof stored.globalSpoof !== 'boolean') {
+    settings.globalSpoof = false;
   }
   settings.uaPreset = normalizeUAPreset(settings.uaPreset);
   if (settings.clearCacheOnExit) {
