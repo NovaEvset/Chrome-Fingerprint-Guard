@@ -198,12 +198,11 @@ function nativeHostPatterns() {
 }
 
 function recordResponseHost(details) {
-  if (!details || !details.ip) return;
+  if (!details) return;
   if (details.type !== 'main_frame' && details.type !== 'sub_frame') return;
   const host = hostFromUrl(details.url);
   if (!host) return;
   const kind = hostClassForIp(details.ip);
-  if (!kind) return;
   init().then(async () => {
     const changed = setHostNative(host, kind === 'native');
     if (!changed) return;

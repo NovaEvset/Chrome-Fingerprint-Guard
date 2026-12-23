@@ -9,7 +9,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launchPersistentWithExtension, CHROME } from './browser.mjs';
+import { createTestExtensionCopy, launchPersistentWithExtension, CHROME } from './browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT = path.resolve(__dirname, '..');
@@ -159,12 +159,13 @@ for (let p = 0; p < 16; p++) for (let v = 0; v < 64; v++) expectedBoot++;
 check('session key pool has 16 x 64 files', bootFiles.length === expectedBoot,
   bootFiles.length + ' files');
 
+const TEST_EXT = createTestExtensionCopy(EXT);
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fpguard-rewrite-'));
 let extContext = null;
 const errors = [];
 
 try {
-  let launched = await launchPersistentWithExtension(EXT, profileDir);
+  let launched = await launchPersistentWithExtension(TEST_EXT, profileDir);
   extContext = launched.context;
 
   const popup = await extContext.newPage();
@@ -312,7 +313,7 @@ try {
   extContext = null;
   await new Promise((resolve) => setTimeout(resolve, 300));
 
-  launched = await launchPersistentWithExtension(EXT, profileDir);
+  launched = await launchPersistentWithExtension(TEST_EXT, profileDir);
   extContext = launched.context;
   const popup2 = await extContext.newPage();
   await popup2.goto('chrome-extension://' + launched.id + '/popup.html', { waitUntil: 'load' });
@@ -348,6 +349,7 @@ try {
 } finally {
   if (extContext) await extContext.close().catch(() => {});
   try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(TEST_EXT, { recursive: true, force: true }); } catch (e) {}
   await new Promise((resolve) => server.close(resolve));
 }
 

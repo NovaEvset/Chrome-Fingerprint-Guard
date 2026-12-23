@@ -2,9 +2,10 @@
 //
 // The extension cannot query the system resolver from a stable Chrome
 // extension. It classifies the actual destination IP reported by the
-// webRequest API instead: fake-IP ranges (198.18.0.0/16 and 2001:2::/48)
-// stay spoofed, public addresses keep the native browser environment, and
-// other results retain the default spoof behavior.
+// webRequest API instead. Only the RFC 2544 IPv4 benchmarking range
+// 198.18.0.0/15, the RFC 5180 IPv6 benchmarking range 2001:2::/48, and
+// Mihomo's default IPv6 fake-IP range fdfe:dcba:9876::1/64 enable spoofing;
+// all other results keep the native browser environment.
 
 export type HostClass = 'spoof' | 'native';
 
@@ -60,46 +61,13 @@ export function isFakeIp(value: unknown): boolean {
   const mapped = mappedIpv4(text);
   if (mapped) return isFakeIp(mapped);
   const parts = ipv4Parts(text);
-  if (parts) return parts[0] === 198 && parts[1] === 18;
-  return inIpv6Prefix(text, [0x2001, 0x2, 0x0]);
+  if (parts) return parts[0] === 198 && (parts[1] === 18 || parts[1] === 19);
+  return inIpv6Prefix(text, [0x2001, 0x2, 0x0]) ||
+    inIpv6Prefix(text, [0xfdfe, 0xdcba, 0x9876, 0x0]);
 }
 
-export function isPublicIp(value: unknown): boolean {
-  const text = normalizeIp(value);
-  if (!text) return false;
-  const mapped = mappedIpv4(text);
-  if (mapped) return isPublicIp(mapped);
-  const parts = ipv4Parts(text);
-  if (parts) {
-    const [a, b, c] = parts;
-    if (a === 0 || a === 10 || a === 127) return false;
-    if (a === 100 && b >= 64 && b <= 127) return false;
-    if (a === 169 && b === 254) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a === 192 && b === 0 && c === 0) return false;
-    if (a === 192 && b === 0 && c === 2) return false;
-    if (a === 192 && b === 88 && c === 99) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
-    if (a === 198 && b === 51 && c === 100) return false;
-    if (a === 203 && b === 0 && c === 113) return false;
-    if (a >= 224) return false;
-    return true;
-  }
-  if (!text.includes(':')) return false;
-  if (text === '::' || text === '::1') return false;
-  if (/^f[cd][0-9a-f]{0,2}:/.test(text)) return false;
-  if (/^fe[89ab][0-9a-f]{0,2}:/.test(text)) return false;
-  if (/^ff/.test(text)) return false;
-  if (/^2001:db8:/.test(text)) return false;
-  if (inIpv6Prefix(text, [0x2001, 0x2, 0x0])) return false;
-  return true;
-}
-
-export function hostClassForIp(value: unknown): HostClass | null {
-  if (isFakeIp(value)) return 'spoof';
-  if (isPublicIp(value)) return 'native';
-  return null;
+export function hostClassForIp(value: unknown): HostClass {
+  return isFakeIp(value) ? 'spoof' : 'native';
 }
 
 export function hostFromUrl(url: unknown): string | null {

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { launchPersistentWithExtension } from './browser.mjs';
+import { createTestExtensionCopy, launchPersistentWithExtension } from './browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT = path.resolve(__dirname, '..');
@@ -393,10 +393,11 @@ await new Promise((resolve) => webServer.listen(0, '0.0.0.0', resolve));
 const webPort = webServer.address().port;
 const topUrl = `https://a.example.test:${webPort}/top`;
 
+const TEST_EXT = createTestExtensionCopy(EXT);
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fpguard-profile-'));
 let ctx = null;
 try {
-  const launched = await launchPersistentWithExtension(EXT, profileDir,
+  const launched = await launchPersistentWithExtension(TEST_EXT, profileDir,
     ['--ignore-certificate-errors', '--enable-unsafe-webgpu']);
   ctx = launched.context;
   const popup = await ctx.newPage();
@@ -1102,6 +1103,7 @@ try {
 } finally {
   if (ctx) await ctx.close().catch(() => {});
   try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(TEST_EXT, { recursive: true, force: true }); } catch (e) {}
   try { fs.rmSync(certDir, { recursive: true, force: true }); } catch (e) {}
   await new Promise((resolve) => ipServer.close(resolve));
   await new Promise((resolve) => webServer.close(resolve));
