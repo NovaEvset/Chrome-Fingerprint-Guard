@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { launchPersistentWithExtension } from './browser.mjs';
+import { createTestExtensionCopy, launchPersistentWithExtension } from './browser.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXT = path.resolve(__dirname, '..');
@@ -393,10 +393,11 @@ await new Promise((resolve) => webServer.listen(0, '0.0.0.0', resolve));
 const webPort = webServer.address().port;
 const topUrl = `https://a.example.test:${webPort}/top`;
 
+const TEST_EXT = createTestExtensionCopy(EXT);
 const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fpguard-profile-'));
 let ctx = null;
 try {
-  const launched = await launchPersistentWithExtension(EXT, profileDir,
+  const launched = await launchPersistentWithExtension(TEST_EXT, profileDir,
     ['--ignore-certificate-errors', '--enable-unsafe-webgpu']);
   ctx = launched.context;
   const popup = await ctx.newPage();
@@ -404,7 +405,7 @@ try {
   await popup.waitForTimeout(300);
 
   const controls = await popup.evaluate(() => ({
-    ids: ['ipSpoof', 'languageSpoof', 'blockThirdPartyCookies', 'uaPreset',
+    ids: ['ipSpoof', 'languageSpoof', 'globalSpoof', 'blockThirdPartyCookies', 'uaPreset',
       'blockTrackers', 'removeChineseFonts',
       'refresh-profile', 'profile-status', 'clearCacheOnExit']
       .map((id) => !!document.getElementById(id)),
@@ -420,12 +421,30 @@ try {
   check('new settings defaults are coherent',
     defaults.settings.ipSpoof === true &&
     defaults.settings.languageSpoof === false &&
+    defaults.settings.globalSpoof === false &&
     defaults.settings.blockThirdPartyCookies === false &&
     defaults.settings.blockTrackers === false &&
     defaults.settings.removeChineseFonts === false &&
     defaults.settings.clearCacheOnExit === false &&
     !('fixWindowSize' in defaults.settings) &&
     defaults.settings.uaPreset === 'native', JSON.stringify(defaults.settings));
+
+  await popup.locator('#globalSpoof').check();
+  await popup.waitForFunction(async () => {
+    const settings = (await chrome.storage.local.get('settings')).settings || {};
+    return settings.globalSpoof === true;
+  }, null, { timeout: 5000 });
+  check('global mode toggle persists in settings',
+    await popup.evaluate(async () =>
+      (await chrome.runtime.sendMessage({ type: 'get-status' })).settings.globalSpoof === true));
+  await popup.locator('#globalSpoof').uncheck();
+  await popup.waitForFunction(async () => {
+    const settings = (await chrome.storage.local.get('settings')).settings || {};
+    return settings.globalSpoof === false;
+  }, null, { timeout: 5000 });
+  check('global mode toggle clears the setting',
+    await popup.evaluate(async () =>
+      (await chrome.runtime.sendMessage({ type: 'get-status' })).settings.globalSpoof === false));
 
   const cachePermissionBefore = await popup.evaluate(() =>
     chrome.permissions.contains({ permissions: ['browsingData'] }));
@@ -514,8 +533,9 @@ try {
   }
   const settings1 = {
     enabled: true, canvas: true, webgl: true, audio: true, fonts: true,
-    webrtc: false, diag: false, ipSpoof: true, languageSpoof: true, uaPreset: 'win',
-    blockThirdPartyCookies: false, blockTrackers: true, removeChineseFonts: true
+    webrtc: false, diag: false, ipSpoof: true, languageSpoof: true, globalSpoof: false,
+    uaPreset: 'win', blockThirdPartyCookies: false, blockTrackers: true,
+    removeChineseFonts: true
   };
   const settingsNeither = {
     ...settings1, ipSpoof: false, languageSpoof: false, uaPreset: 'native'
@@ -1076,6 +1096,43 @@ try {
     JSON.stringify({ nativeReloadState, nativeProfileState, nativeReloadLog, nativeTopLog,
       nativeReloadPlatform, ipLookups, lookupsBeforeNativeReload, nativeReloadSpeech }));
 
+  const globalSettings = {
+    ...settings1, uaPreset: 'mac', blockThirdPartyCookies: false, globalSpoof: true
+  };
+  const appliedGlobal = await setSettings(globalSettings);
+  await popup.waitForTimeout(300);
+  const globalScripts = await popup.evaluate(() =>
+    chrome.scripting.getRegisteredContentScripts());
+  const globalMain = globalScripts.find((item) => item.id === 'fp-main') || null;
+  const globalNative = globalScripts.find((item) => item.id === 'fp-native') || null;
+  const globalRules = await popup.evaluate(() =>
+    chrome.declarativeNetRequest.getDynamicRules());
+  const globalLanguageRule = globalRules.find((rule) => rule.id === 1003);
+  check('global mode bypasses native host classification',
+    !!globalMain &&
+    (!globalMain.excludeMatches || globalMain.excludeMatches.length === 0) &&
+    !globalNative &&
+    globalMain.js.includes('configs/ip-on.js') &&
+    globalMain.js.includes('configs/language-on.js') &&
+    !!globalLanguageRule &&
+    (!globalLanguageRule.condition.excludedTopDomains ||
+      globalLanguageRule.condition.excludedTopDomains.length === 0) &&
+    appliedGlobal.rules.applied && appliedGlobal.rules.headers === 4,
+    JSON.stringify({ globalMain, globalNative, globalLanguageRule, rules: appliedGlobal.rules }));
+
+  await page.reload({ waitUntil: 'load' });
+  await popup.waitForTimeout(500);
+  const globalState = await readLocaleState();
+  const globalLog = latestTop();
+  check('global mode spoofs timezone, language and Accept-Language on a native host',
+    globalState.timeZone === 'Asia/Tokyo' &&
+    globalState.language === 'ja-JP' &&
+    globalState.languages.join(',') === 'ja-JP,ja' &&
+    globalLog.lang === 'ja-JP,ja;q=0.9',
+    JSON.stringify({ globalState, globalLog }));
+
+  await setSettings({ ...globalSettings, globalSpoof: false });
+  await popup.waitForTimeout(300);
   await popup.evaluate(() => chrome.storage.session.set({ fpNativeHosts: [] }));
   let resetMain = null;
   let resetScripts = [];
@@ -1102,6 +1159,7 @@ try {
 } finally {
   if (ctx) await ctx.close().catch(() => {});
   try { fs.rmSync(profileDir, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(TEST_EXT, { recursive: true, force: true }); } catch (e) {}
   try { fs.rmSync(certDir, { recursive: true, force: true }); } catch (e) {}
   await new Promise((resolve) => ipServer.close(resolve));
   await new Promise((resolve) => webServer.close(resolve));

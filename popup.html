@@ -64,10 +64,11 @@
     <label>
       <input id="removeChineseFonts" type="checkbox">
       <span>
-        <strong>字体列表去除中文字体</strong>
+        <strong>字体列表去除中文字体 <span class="tag">实验性</span></strong>
         <small>从伪装字体列表中排除 Microsoft YaHei、SimSun、FangSong、Microsoft JhengHei 等中文字体。</small>
       </span>
     </label>
+    <hr class="divider">
     <label>
       <input id="ipSpoof" type="checkbox">
       <span>
@@ -78,21 +79,29 @@
     <label>
       <input id="languageSpoof" type="checkbox">
       <span>
-        <strong>语言伪装</strong>
+        <strong>语言伪装 <span class="tag">实验性</span></strong>
         <small>根据出口 IP 匹配页面语言、请求语言与语音合成音色；查询失败时继续使用最近一次结果。</small>
       </span>
     </label>
     <label>
+      <input id="globalSpoof" type="checkbox">
+      <span>
+        <strong>全局模式 <span class="tag">实验性</span></strong>
+        <small>忽略出口 IP 的网段分类，对所有网站启用时区与语言伪装。</small>
+      </span>
+    </label>
+    <hr class="divider">
+    <label>
       <input id="blockThirdPartyCookies" type="checkbox">
       <span>
-        <strong>阻止第三方 Cookie</strong>
+        <strong>阻止第三方 Cookie <span class="tag">实验性</span></strong>
         <small>阻止嵌入内容携带或写入 Cookie，可能影响嵌入登录。</small>
       </span>
     </label>
     <label>
       <input id="blockTrackers" type="checkbox">
       <span>
-        <strong>拦截追踪器</strong>
+        <strong>拦截追踪器 <span class="tag">实验性</span></strong>
         <small>拦截 Google Analytics、Google Ads、Meta Pixel、Microsoft Ads、TikTok Pixel、百度统计与 Hotjar 的请求。</small>
       </span>
     </label>
@@ -103,17 +112,18 @@
         <small>阻止网页建立 WebRTC 连接，可能影响网页通话。</small>
       </span>
     </label>
+    <hr class="divider">
     <label>
       <input id="diag" type="checkbox">
       <span>
-        <strong>诊断统计</strong>
+        <strong>诊断统计 <span class="tag">实验性</span></strong>
         <small>记录画布相关接口的调用次数和保护状态，不保存绘制内容或图像。</small>
       </span>
     </label>
     <label>
       <input id="clearCacheOnExit" type="checkbox">
       <span>
-        <strong>退出后清理缓存</strong>
+        <strong>退出后清理缓存 <span class="tag">实验性</span></strong>
         <small>浏览器退出后清理 HTTP 缓存与网站 CacheStorage，保留 Cookie 和本地存储。</small>
       </span>
     </label>

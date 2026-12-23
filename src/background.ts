@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS = {
   diag: false,
   ipSpoof: true,
   languageSpoof: false,
+  globalSpoof: false,
   uaPreset: 'native',
   blockThirdPartyCookies: false,
   blockTrackers: false,
@@ -80,6 +81,7 @@ function normalize(input) {
     languageSpoof: typeof raw.languageSpoof === 'boolean'
       ? raw.languageSpoof
       : false,
+    globalSpoof: s.globalSpoof === true,
     uaPreset: normalizeUAPreset(s.uaPreset),
     blockThirdPartyCookies: s.blockThirdPartyCookies === true,
     blockTrackers: s.blockTrackers === true,
@@ -198,12 +200,11 @@ function nativeHostPatterns() {
 }
 
 function recordResponseHost(details) {
-  if (!details || !details.ip) return;
+  if (!details) return;
   if (details.type !== 'main_frame' && details.type !== 'sub_frame') return;
   const host = hostFromUrl(details.url);
   if (!host) return;
   const kind = hostClassForIp(details.ip);
-  if (!kind) return;
   init().then(async () => {
     const changed = setHostNative(host, kind === 'native');
     if (!changed) return;
@@ -481,7 +482,7 @@ function buildHeaderRules() {
   const profile = profileState.profile;
   if (settings.languageSpoof && profile) {
     const condition = { resourceTypes: ALL_RESOURCE_TYPES };
-    const nativeDomains = nativeHostList();
+    const nativeDomains = settings.globalSpoof ? [] : nativeHostList();
     if (nativeDomains.length > 0) condition.excludedTopDomains = nativeDomains;
     rules.push({
       id: 1003,
@@ -829,7 +830,7 @@ async function syncOnce() {
   }
 
   const gating = wantsProfile();
-  const publicPatterns = gating ? nativeHostPatterns() : [];
+  const publicPatterns = gating && !settings.globalSpoof ? nativeHostPatterns() : [];
   const scripts = [];
   const mainFiles = await buildInjectionFiles(gating);
   if (mainFiles.length > 0) {
@@ -981,7 +982,7 @@ if (chrome.webNavigation && chrome.webNavigation.onCommitted) {
     }
     init().then(async () => {
       await reloadSettings();
-      if (isNativeHost(hostFromUrl(details.url))) return;
+      if (!settings.globalSpoof && isNativeHost(hostFromUrl(details.url))) return;
       await refreshProfile(true);
     }).catch(() => {});
   });

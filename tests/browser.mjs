@@ -1,8 +1,34 @@
 // Shared Chrome 141+ launch helpers.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { chromium } from 'playwright';
 import { chromePath } from './chrome-path.mjs';
 
 export const CHROME = chromePath();
+
+// Integration tests serve local fixtures through loopback host-resolver rules.
+// The production host classifier treats loopback as native under the strict
+// fake-IP allowlist, so disable automatic response classification in a test
+// copy; tests/host-class.mjs covers the classifier itself.
+export function createTestExtensionCopy(extensionPath) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fpguard-ext-test-'));
+  for (const name of ['manifest.json', 'background.js', 'inject.js',
+    'webrtc-guard.js', 'popup.html', 'popup.css', 'popup.js',
+    'configs', 'boot', 'profiles']) {
+    fs.cpSync(path.join(extensionPath, name), path.join(dir, name), { recursive: true });
+  }
+  const backgroundPath = path.join(dir, 'background.js');
+  const source = fs.readFileSync(backgroundPath, 'utf8');
+  const marker = 'function recordResponseHost(details) {';
+  if (!source.includes(marker)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw new Error('recordResponseHost not found in built background.js');
+  }
+  fs.writeFileSync(backgroundPath, source.replace(marker, marker + '\n  return;'));
+  return dir;
+}
+
 
 const BASE_ARGS = [
   '--no-sandbox',

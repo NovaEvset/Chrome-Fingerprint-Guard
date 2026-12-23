@@ -157,6 +157,27 @@ h1 {
   cursor: default;
 }
 
+.checks .divider {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.checks .tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border: 1px solid #6b4d1f;
+  border-radius: 999px;
+  background: #2e2416;
+  color: #e6b867;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  vertical-align: 1px;
+}
+
 .hint {
   min-height: 18px;
   margin: 10px 2px 0;
