@@ -2,9 +2,9 @@
 //
 // The extension cannot query the system resolver from a stable Chrome
 // extension. It classifies the actual destination IP reported by the
-// webRequest API instead: fake-IP ranges (198.18.0.0/16) stay spoofed, public
-// addresses keep the native browser environment, and other results retain the
-// default spoof behavior.
+// webRequest API instead: fake-IP ranges (198.18.0.0/16 and 2001:2::/48)
+// stay spoofed, public addresses keep the native browser environment, and
+// other results retain the default spoof behavior.
 
 export type HostClass = 'spoof' | 'native';
 
@@ -30,10 +30,38 @@ function mappedIpv4(text: string): string | null {
   return match ? match[1] : null;
 }
 
+function ipv6Words(text: string): number[] | null {
+  const address = text.split('%', 1)[0];
+  if (!address.includes(':')) return null;
+  const halves = address.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (halves.length === 2 && left.length + right.length >= 8) return null;
+  const groups = halves.length === 2
+    ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]
+    : left;
+  const words: number[] = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) return null;
+    words.push(parseInt(group, 16));
+  }
+  return words.length === 8 ? words : null;
+}
+
+function inIpv6Prefix(text: string, prefix: readonly number[]): boolean {
+  const words = ipv6Words(text);
+  return !!words && prefix.every((value, index) => words[index] === value);
+}
+
 export function isFakeIp(value: unknown): boolean {
   const text = normalizeIp(value);
-  const parts = ipv4Parts(mappedIpv4(text) || text);
-  return !!parts && parts[0] === 198 && parts[1] === 18;
+  const mapped = mappedIpv4(text);
+  if (mapped) return isFakeIp(mapped);
+  const parts = ipv4Parts(text);
+  if (parts) return parts[0] === 198 && parts[1] === 18;
+  return inIpv6Prefix(text, [0x2001, 0x2, 0x0]);
 }
 
 export function isPublicIp(value: unknown): boolean {
@@ -64,6 +92,7 @@ export function isPublicIp(value: unknown): boolean {
   if (/^fe[89ab][0-9a-f]{0,2}:/.test(text)) return false;
   if (/^ff/.test(text)) return false;
   if (/^2001:db8:/.test(text)) return false;
+  if (inIpv6Prefix(text, [0x2001, 0x2, 0x0])) return false;
   return true;
 }
 

@@ -7,6 +7,9 @@ assert.equal(isFakeIp('198.18.0.1'), true);
 assert.equal(isFakeIp('198.18.255.255'), true);
 assert.equal(isFakeIp('198.19.0.0'), false);
 assert.equal(isFakeIp('::ffff:198.18.5.6'), true);
+assert.equal(isFakeIp('2001:2::20'), true);
+assert.equal(isFakeIp('2001:2:0:0:0:0:0:1'), true);
+assert.equal(isFakeIp('2001:2:1::1'), false);
 assert.equal(isFakeIp('8.8.8.8'), false);
 assert.equal(isFakeIp('not-an-ip'), false);
 
@@ -26,8 +29,10 @@ assert.equal(isPublicIp('::1'), false);
 assert.equal(isPublicIp('fdfe:dcba:9876::1'), false);
 assert.equal(isPublicIp('fe80::1'), false);
 assert.equal(isPublicIp('2001:db8::1'), false);
+assert.equal(isPublicIp('2001:2::20'), false);
 
 assert.equal(hostClassForIp('198.18.1.2'), 'spoof');
+assert.equal(hostClassForIp('2001:2::20'), 'spoof');
 assert.equal(hostClassForIp('8.8.8.8'), 'native');
 assert.equal(hostClassForIp('127.0.0.1'), null);
 assert.equal(hostClassForIp('192.168.1.10'), null);
